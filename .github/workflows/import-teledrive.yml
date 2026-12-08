@@ -3,11 +3,15 @@ name: Importar a base TeleDrive e compilar
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/import-teledrive.yml]
+    paths: [.github/workflows/import-teledrive.yml, 'telehd-import/**']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: import-teledrive-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   prepare:
