@@ -31,7 +31,7 @@ import {
 const mockGetSecret = vi.mocked(getSecret);
 const mockSaveSecret = vi.mocked(saveSecret);
 
-const STORAGE_TITLE = "TeleDrive Storage";
+const STORAGE_TITLE = "TeleHD Cloud";
 
 function channelDialog(id: number) {
   return { id, title: STORAGE_TITLE, isChannel: true };
@@ -99,14 +99,14 @@ describe("ensureStorageChannel", () => {
 });
 
 describe("matchesStorageChannelTitle", () => {
-  it("matches TeleDrive Storage case-insensitively and with trimmed whitespace", () => {
-    expect(matchesStorageChannelTitle("TeleDrive Storage")).toBe(true);
-    expect(matchesStorageChannelTitle("teledrive storage")).toBe(true);
-    expect(matchesStorageChannelTitle("  TeleDrive Storage  ")).toBe(true);
-    expect(matchesStorageChannelTitle("teledrive-storage")).toBe(true);
-    expect(matchesStorageChannelTitle("teledrive_storage")).toBe(true);
-    expect(matchesStorageChannelTitle("TeleDrive")).toBe(true);
-    expect(matchesStorageChannelTitle("teledrive")).toBe(true);
+  it("matches TeleHD Cloud case-insensitively and with trimmed whitespace", () => {
+    expect(matchesStorageChannelTitle("TeleHD Cloude")).toBe(true);
+    expect(matchesStorageChannelTitle("TeleHD Cloud")).toBe(true);
+    expect(matchesStorageChannelTitle("  TeleHD Cloude  ")).toBe(true);
+    expect(matchesStorageChannelTitle("telehd-cloud")).toBe(true);
+    expect(matchesStorageChannelTitle("telehd_cloud")).toBe(true);
+    expect(matchesStorageChannelTitle("TeleHD")).toBe(true);
+    expect(matchesStorageChannelTitle("telehd")).toBe(true);
     expect(matchesStorageChannelTitle("Personal Files")).toBe(false);
     expect(matchesStorageChannelTitle("")).toBe(false);
     expect(matchesStorageChannelTitle(undefined)).toBe(false);
