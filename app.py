@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import queue
 import re
@@ -16,6 +17,14 @@ from telegram_drive import Drive, friendly_error
 BG, PANEL, BORDER = '#101420', '#191f30', '#30394d'
 TEXT, MUTED, BLUE = '#f1f5ff', '#a8b5ce', '#a2edda'
 FONT = 'Segoe UI'
+
+
+def packaged_credentials():
+    config = Path(__file__).with_name('_telehd_app.json')
+    if not config.is_file():
+        return None
+    data = json.loads(config.read_text(encoding='utf-8'))
+    return str(data['id']), data['hash']
 
 
 def human_size(size):
@@ -40,6 +49,7 @@ class App:
         self.busy = False
         self.qr_version = 0
         self.settings = ('', '')
+        self.app_credentials = packaged_credentials()
         self.folder_rows = []
         self.location = 'self'
         self.message_rows = {}
@@ -141,11 +151,26 @@ class App:
     def restored(self, state):
         api_id, api_hash, account = state
         self.settings = (api_id, api_hash)
-        self.open_drive(account) if account else self.setup()
+        self.open_drive(account) if account else self.begin_login()
 
     def restore_error(self, error):
-        self.setup()
-        self.show_error(error)
+        if self.app_credentials:
+            self.begin_login()
+        else:
+            self.setup()
+            self.show_error(error)
+
+    def begin_login(self):
+        if not self.app_credentials:
+            self.setup()
+            return
+
+        def unavailable(error):
+            panel = self.page('Telegram indisponível', 'Confira a conexão e tente entrar novamente.')
+            self.button(panel, 'Tentar novamente', self.begin_login, True).pack(anchor='e')
+            self.show_error(error)
+
+        self.run(self.drive.connect(*self.app_credentials), lambda _: self.login('qr'), on_error=unavailable)
 
     def setup(self):
         self.qr_version += 1
@@ -175,7 +200,8 @@ class App:
         tabs.pack(fill='x', pady=(0, 13))
         self.button(tabs, 'Código QR', lambda: self.login('qr'), mode == 'qr').pack(side='left', padx=(0, 8))
         self.button(tabs, 'Celular', lambda: self.login('phone'), mode == 'phone').pack(side='left')
-        self.button(tabs, 'Trocar API', self.back_to_setup).pack(side='right')
+        if not self.app_credentials:
+            self.button(tabs, 'Trocar API', self.restart_login).pack(side='right')
         if mode == 'phone':
             self.run(self.drive.cancel_qr(), lambda _: None, 'Preparando login por celular…')
             phone = self.entry(card, 'Número com DDD', initial='+55 ')
@@ -226,9 +252,9 @@ class App:
 
         self.run(self.drive.start_qr(active(draw), active(self.auth_result), active(failed)), lambda _: None)
 
-    def back_to_setup(self):
+    def restart_login(self):
         self.qr_version += 1
-        self.run(self.drive.disconnect(), lambda _: self.setup())
+        self.run(self.drive.disconnect(), lambda _: self.begin_login())
 
     def phone_code(self):
         card = self.page('Confirme o código', 'Use o código enviado pelo Telegram para confirmar sua conta.')
@@ -253,7 +279,7 @@ class App:
             self.run(self.drive.confirm_password(value), self.auth_result)
 
         self.button(card, 'Entrar', submit, True).pack(side='right', pady=(15, 0))
-        self.button(card, 'Cancelar', self.back_to_setup).pack(side='left', pady=(15, 0))
+        self.button(card, 'Cancelar', self.restart_login).pack(side='left', pady=(15, 0))
         password.bind('<Return>', lambda _: submit())
         password.focus_set()
 
@@ -425,7 +451,7 @@ class App:
 
     def logout(self):
         if not self.busy and messagebox.askyesno('Sair da conta', 'Encerrar a sessão do TELEHD no Telegram?'):
-            self.run(self.drive.logout(), lambda _: self.setup(), 'Encerrando a sessão…')
+            self.run(self.drive.logout(), lambda _: self.begin_login(), 'Encerrando a sessão…')
 
 
 def smoke_test(marker):
@@ -440,7 +466,11 @@ def smoke_test(marker):
         assert human_size(1024) == '1,0 KB'
         window.update_idletasks()
         window.destroy()
-        marker.write_text('TELEHD_OK', encoding='utf-8')
+        credentials = packaged_credentials()
+        if credentials:
+            api_id, api_hash = credentials
+            assert int(api_id) > 0 and re.fullmatch(r'[0-9a-fA-F]{32}', api_hash)
+        marker.write_text('TELEHD_OK_DIRECT' if credentials else 'TELEHD_OK', encoding='utf-8')
     except Exception:
         marker.write_text(traceback.format_exc(), encoding='utf-8')
         raise SystemExit(1)

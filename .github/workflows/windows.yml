@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      login_direto:
+        description: Exigir a configuração de login direto
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -26,7 +31,35 @@ jobs:
       - name: Verificar código
         run: python -m py_compile app.py telegram_drive.py
       - name: Gerar executável
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name TELEHD app.py
+        id: pacote
+        shell: pwsh
+        env:
+          TELEHD_API_ID: ${{ secrets.TELEHD_API_ID }}
+          TELEHD_API_HASH: ${{ secrets.TELEHD_API_HASH }}
+          TELEHD_REQUIRE_DIRECT_LOGIN: ${{ inputs.login_direto }}
+        run: |
+          $buildArgs = @('--noconfirm', '--clean', '--onefile', '--windowed', '--name', 'TELEHD')
+          $marker = 'TELEHD_OK'
+          $artifact = 'TELEHD-Windows-x64-API-manual'
+          $appConfig = '_telehd_app.json'
+          try {
+            if ($env:TELEHD_API_ID -or $env:TELEHD_API_HASH -or $env:TELEHD_REQUIRE_DIRECT_LOGIN -eq 'true') {
+              $apiId = 0
+              if (-not [int]::TryParse($env:TELEHD_API_ID, [ref]$apiId) -or $apiId -lt 1 -or $env:TELEHD_API_HASH -notmatch '^[0-9a-fA-F]{32}$') {
+                throw 'Configure TELEHD_API_ID e TELEHD_API_HASH em Actions Secrets do repositório.'
+              }
+              @{id = $apiId; hash = $env:TELEHD_API_HASH} | ConvertTo-Json -Compress | Set-Content -LiteralPath $appConfig -Encoding utf8NoBOM
+              $buildArgs += @('--add-data', '_telehd_app.json:.')
+              $marker = 'TELEHD_OK_DIRECT'
+              $artifact = 'TELEHD-Windows-x64'
+            }
+            python -m PyInstaller @buildArgs app.py
+            if ($LASTEXITCODE -ne 0) { throw 'A compilação Windows falhou.' }
+            "marker=$marker" >> $env:GITHUB_OUTPUT
+            "artifact=$artifact" >> $env:GITHUB_OUTPUT
+          } finally {
+            if (Test-Path -LiteralPath $appConfig) { Remove-Item -LiteralPath $appConfig }
+          }
       - name: Testar o executável empacotado
         shell: pwsh
         run: |
@@ -37,12 +70,12 @@ jobs:
             throw 'O executável não concluiu o teste local.'
           }
           if (Test-Path -LiteralPath $marker) { Get-Content -LiteralPath $marker }
-          if ($worker.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw) -ne 'TELEHD_OK') {
+          if ($worker.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw) -ne '${{ steps.pacote.outputs.marker }}') {
             throw 'O executável falhou no teste do Windows.'
           }
       - name: Disponibilizar o TELEHD
         uses: actions/upload-artifact@v4
         with:
-          name: TELEHD-Windows-x64
+          name: ${{ steps.pacote.outputs.artifact }}
           path: dist/TELEHD.exe
           if-no-files-found: error

@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 *.session*
 sessao.dat
+_telehd_app.json
 .venv/
 build/
 dist/
