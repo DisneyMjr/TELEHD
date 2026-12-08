@@ -1,8 +1,6 @@
 name: Compilar TELEHD para Windows
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       login_direto:

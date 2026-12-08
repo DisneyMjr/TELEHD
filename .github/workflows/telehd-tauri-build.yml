@@ -1,0 +1,58 @@
+name: Compilar TELEHD Tauri para Windows
+
+on:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: Instalar dependências
+        run: npm ci
+      - name: Gerar instalador NSIS Windows x64
+        run: npm run tauri -- build --bundles nsis --ci
+      - name: Conferir instalador e preparar código-fonte correspondente
+        shell: pwsh
+        run: |
+          $binary = Get-Item -LiteralPath 'src-tauri/target/release/TELEHD.exe'
+          $installer = Get-ChildItem -LiteralPath 'src-tauri/target/release/bundle/nsis' -Filter '*setup.exe' -File | Select-Object -First 1
+          if (-not $installer -or $binary.Length -lt 1000000) { throw 'Artefatos Windows ausentes.' }
+          $output = Join-Path $env:RUNNER_TEMP 'telehd-delivery'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $output 'TELEHD.exe')
+          Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $output 'TELEHD-setup.exe')
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $output 'LICENSE.txt')
+          git archive --format=zip -o (Join-Path $env:RUNNER_TEMP 'TELEHD-codigo-fonte.zip') HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao empacotar o código-fonte.' }
+          Get-FileHash (Join-Path $output 'TELEHD-setup.exe'), (Join-Path $output 'TELEHD.exe')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TELEHD-Windows-x64
+          path: ${{ runner.temp }}/telehd-delivery/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TELEHD-codigo-fonte
+          path: ${{ runner.temp }}/TELEHD-codigo-fonte.zip
+          if-no-files-found: error
