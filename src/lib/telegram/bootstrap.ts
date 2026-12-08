@@ -63,7 +63,7 @@ async function flushDeletionTombstones(channelId: string): Promise<void> {
 }
 
 /**
- * Bootstraps TeleDrive storage channel and loads the metadata.
+ * Bootstraps TeleHD storage channel and loads the metadata.
  * Reports status changes to the caller.
  *
  * Orphan recovery: scans the last 1000 channel messages for uploaded documents
