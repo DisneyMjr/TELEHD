@@ -135,7 +135,7 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
   // two channels and looks like "my devices don't sync" to them.
   if (!dialogSearch.complete) {
     throw new Error(
-      "Unable to search Telegram chats for the TeleHD Cloud channel. Check the connection and retry."
+      "Não é possível pesquisar o canal TeleHD Cloud nas conversas do Telegram. Verifique a conexão e tente novamente."
     );
   }
 
@@ -144,7 +144,7 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
     const result = await client.invoke(
       new Api.channels.CreateChannel({
         title: STORAGE_CHANNEL_TITLE,
-        about: "Private storage channel managed by TeleDrive. Do not delete or modify pinned messages.",
+        about: "Canal de armazenamento privado gerenciado pelo TeleHD Cloud. Não exclua nem modifique as mensagens fixadas.",
         broadcast: true,
       })
     );
@@ -152,7 +152,7 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
     const chats = (result as any).chats || [];
     const channel = chats[0];
     if (!channel) {
-      throw new Error("Failed to create storage channel: channel info missing in updates");
+      throw new Error("Falha ao criar canal de armazenamento: informações sobre o canal ausentes nas atualizações");
     }
 
     // `channel.id` is the raw positive id. GramJS resolves a bare positive id
