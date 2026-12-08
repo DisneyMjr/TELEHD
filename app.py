@@ -53,6 +53,7 @@ class App:
         self.drive = drive or Drive(Path(os.environ['LOCALAPPDATA']) / 'TELEHD' / 'sessao.dat')
         self.busy = False
         self.qr_version = 0
+        self.about_window = None
         self.settings = ('', '')
         self.app_credentials = packaged_credentials()
         self.folder_rows = []
@@ -76,6 +77,7 @@ class App:
         self.label(footer, variable=self.status, color=MUTED, bg=PANEL).pack(side='left', fill='x', expand=True)
         self.bar = ttk.Progressbar(footer, length=135, maximum=100)
         self.bar.pack(side='right', padx=(14, 0))
+        self.button(footer, 'Sobre', self.about).pack(side='right')
         self.brand(self.frame).place(relx=.5, rely=.5, anchor='center')
         self.root.after(35, self.tick)
         self.run(self.drive.restore(), self.restored, on_error=self.restore_error)
@@ -134,6 +136,30 @@ class App:
         tk.Label(row, image=mark, bg=bg, borderwidth=0).pack(side='left', padx=(0, 8))
         self.label(row, 'TELEHD', size=16 if small else 26, bold=True, bg=bg).pack(side='left')
         return row
+
+    def about(self):
+        if self.about_window is not None and self.about_window.winfo_exists():
+            self.about_window.lift()
+            return self.about_window
+        window = tk.Toplevel(self.root)
+        self.about_window = window
+        window.title('Sobre o TELEHD')
+        window.transient(self.root)
+        window.configure(bg=BG)
+        window.resizable(False, False)
+        window.bind('<Escape>', lambda _: window.destroy())
+        body = tk.Frame(window, bg=BG, padx=26, pady=22)
+        body.pack(fill='both', expand=True)
+        self.brand(body).pack(anchor='w')
+        self.label(body, 'Desenvolvido por Disney Marketing', size=12, bold=True).pack(anchor='w', pady=(10, 17))
+        self.button(body, 'Instagram  @disneymkt',
+                    lambda: webbrowser.open('https://www.instagram.com/disneymkt/')).pack(fill='x', pady=(0, 8))
+        self.button(body, 'TikTok  @disneymkt',
+                    lambda: webbrowser.open('https://www.tiktok.com/@disneymkt')).pack(fill='x')
+        close = self.button(body, 'Fechar', window.destroy)
+        close.pack(anchor='e', pady=(16, 0))
+        close.focus_set()
+        return window
 
     def button(self, parent, text, command, primary=False):
         return tk.Button(parent, text=text, command=command, bg=BLUE if primary else BORDER,
@@ -476,6 +502,15 @@ def smoke_test(marker):
         logo = tk.PhotoImage(master=window, file=LOGO)
         assert (logo.width(), logo.height()) == (256, 256)
         window.iconphoto(True, logo.subsample(8))
+        shell = App.__new__(App)
+        shell.root = window
+        shell.about_window = None
+        shell.brand_mark = logo.subsample(4)
+        about = shell.about()
+        labels = {child.cget('text') for child in about.winfo_children()[0].winfo_children()
+                  if isinstance(child, (tk.Label, tk.Button))}
+        assert {'Desenvolvido por Disney Marketing', 'Instagram  @disneymkt', 'TikTok  @disneymkt'} <= labels
+        about.destroy()
         qr = qrcode.QRCode(border=4)
         qr.add_data('tg://login?token=local-check')
         assert len(qr.get_matrix()) > 20
