@@ -1,23 +1,9 @@
 # TELEHD
 
-Gerenciador de documentos do Telegram para Windows. A página inicial mostra os documentos de Mensagens salvas. Seus canais privados aparecem como pastas. Criar uma pasta abre um canal privado na sua conta. Os envios e downloads passam pelo Telegram.
+Drive pessoal para arquivos no Telegram. Identidade visual e edição do TELEHD por Disney Marketing.
 
-## Primeira vez
+Esta versão modifica o [TeleDrive](https://github.com/senapati484/teledrive) de Sayan Senapati e colaboradores, baseado na versão v0.1.5 (`8b42c0a7d317b9d05c1ac3d6976c0a4da8cacbd3`). Esta adaptação de 8 de dezembro de 2026 altera a marca, os ícones, a tela Sobre e a identidade do pacote Windows. Os avisos e a documentação originais estão no [README original](README.upstream.md) e na [licença GPL-3.0 ou posterior](LICENSE).
 
-1. Na aba **Actions**, abra uma compilação concluída de **Compilar TELEHD para Windows** e baixe **TELEHD-Windows-x64**. Extraia o ZIP e execute `TELEHD.exe`.
-2. Escolha **Código QR** ou **Celular**. Para QR, no Telegram do celular abra **Configurações → Dispositivos → Conectar dispositivo desktop**. Para celular, digite o número com código do país e DDD e informe o código recebido. Se o Telegram pedir sua senha de verificação em duas etapas, digite-a na janela.
+Os artefatos de [Actions](../../actions) incluem o instalador Windows e o código-fonte correspondente. Para recompilar no Windows, instale Node.js 22, Rust estável e os pré-requisitos do Tauri. Execute `npm ci` e `npm run tauri -- build --bundles nsis`.
 
-## Compilação com login direto
-
-Registre uma aplicação em [my.telegram.org](https://my.telegram.org), na área **API development tools**. No repositório, abra **Settings → Secrets and variables → Actions** e crie os segredos `TELEHD_API_ID` e `TELEHD_API_HASH`. Abra **Compilar TELEHD para Windows** em **Actions** e selecione **Run workflow** com o login direto ativado. A configuração é incluída no executável e fica fora do código-fonte. O arquivo compilado pode ser inspecionado por quem o recebe. Distribua este pacote com acesso controlado.
-
-O artefato **TELEHD-Windows-x64-API-manual** e a execução padrão pelo código-fonte com `Iniciar.cmd` pedem um API ID e um API Hash próprios na primeira abertura. Para usar o código-fonte, instale Python 3.10 ou superior para Windows, Tcl/Tk e pip.
-
-## Arquivos e sessão
-
-- **Enviar arquivos** aceita vários documentos de 1 byte a 2 GB por arquivo. O envio mantém o arquivo como documento. Use **Buscar** para buscar dentro da pasta aberta.
-- Use **Baixar selecionado** ou dê dois cliques para escolher onde salvar. O app só substitui o destino quando o download chega completo.
-- **Atualizar pastas** consulta os canais do Telegram. As pastas são canais privados criados pela própria conta. O app lista documentos e opera na pasta aberta.
-- A sessão e as credenciais da API ficam protegidas pelo Windows no perfil do usuário. Se o Windows não puder protegê-las, a sessão vale apenas enquanto o app estiver aberto. **Sair da conta** encerra a sessão no Telegram e remove a cópia local. O código de confirmação e a senha de duas etapas são usados durante o login.
-
-Implementação própria, com interface original. Referências funcionais [TeleDrive](https://github.com/senapati484/teledrive) e [Telegram Drive](https://github.com/caamer20/Telegram-Drive). Integração por [Telethon](https://docs.telethon.dev/en/stable/), com QR gerado no computador.
+O login por QR Code ou telefone segue a implementação original. Para distribuir uma versão do TELEHD aos usuários finais, configure o ID de aplicativo próprio do Telegram conforme a documentação original.
