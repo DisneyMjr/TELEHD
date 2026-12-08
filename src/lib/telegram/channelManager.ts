@@ -5,7 +5,7 @@ import { getSecret, saveSecret, VAULT_KEY_CHANNEL_ID, channelIdKey } from "../se
 import { canonicalChannelId } from "./peerId";
 
 /**
- * Ensures the TeleDrive Storage channel exists for the given phone number.
+ * Ensures the TeleHD Cloud Storage channel exists for the given phone number.
  *
  * Multi-account design:
  *   Each Telegram account stores its channel ID under a phone-specific vault key:
@@ -20,17 +20,17 @@ import { canonicalChannelId } from "./peerId";
  *   3. Dialog search             (recovery: vault cleared / first run on new device)
  *   4. Create new channel        (first-ever login for this account)
  */
-const STORAGE_CHANNEL_TITLE = "TeleDrive Storage";
+const STORAGE_CHANNEL_TITLE = "TeleHD Cloud";
 
 /** Checks if a channel title matches TeleDrive Storage conventions flexibly. */
 export function matchesStorageChannelTitle(title: string | undefined): boolean {
   if (!title) return false;
   const normalized = title.trim().toLowerCase();
   return (
-    normalized === "teledrive storage" ||
-    normalized === "teledrive-storage" ||
-    normalized === "teledrive_storage" ||
-    normalized === "teledrive"
+    normalized === "telehd cloud" ||
+    normalized === "telehd-cloud" ||
+    normalized === "telehd_cloud" ||
+    normalized === "telehd"
   );
 }
 
@@ -121,7 +121,7 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
     }
   }
 
-  // ── 3. Search dialogs for "TeleDrive Storage" ────────────────────────────
+  // ── 3. Search dialogs for "TeleHD Cloud" ────────────────────────────
   const dialogSearch = await searchStorageChannelInDialogs();
   if (dialogSearch.id) {
     // dialog.id from GramJS is already the marked peer id (-100…).
@@ -135,7 +135,7 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
   // two channels and looks like "my devices don't sync" to them.
   if (!dialogSearch.complete) {
     throw new Error(
-      "Unable to search Telegram chats for the TeleDrive storage channel. Check the connection and retry."
+      "Unable to search Telegram chats for the TeleHD Cloud channel. Check the connection and retry."
     );
   }
 
