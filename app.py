@@ -17,6 +17,7 @@ from telegram_drive import Drive, friendly_error
 BG, PANEL, BORDER = '#101420', '#191f30', '#30394d'
 TEXT, MUTED, BLUE = '#f1f5ff', '#a8b5ce', '#a2edda'
 FONT = 'Segoe UI'
+LOGO = Path(__file__).with_name('assets') / 'telehd-logo.png'
 
 
 def packaged_credentials():
@@ -38,6 +39,10 @@ class App:
     def __init__(self, root, drive=None):
         self.root = root
         self.root.title('TELEHD')
+        logo = tk.PhotoImage(master=root, file=LOGO)
+        self.brand_mark = logo.subsample(4)
+        self.small_mark = logo.subsample(8)
+        self.root.iconphoto(True, self.small_mark, self.brand_mark)
         self.root.geometry('1020x690')
         self.root.minsize(770, 620)
         self.root.configure(bg=BG)
@@ -71,7 +76,7 @@ class App:
         self.label(footer, variable=self.status, color=MUTED, bg=PANEL).pack(side='left', fill='x', expand=True)
         self.bar = ttk.Progressbar(footer, length=135, maximum=100)
         self.bar.pack(side='right', padx=(14, 0))
-        self.label(self.frame, 'TELEHD', size=31, bold=True).place(relx=.5, rely=.5, anchor='center')
+        self.brand(self.frame).place(relx=.5, rely=.5, anchor='center')
         self.root.after(35, self.tick)
         self.run(self.drive.restore(), self.restored, on_error=self.restore_error)
 
@@ -122,6 +127,14 @@ class App:
         return tk.Label(parent, text=text, textvariable=variable, fg=color, bg=bg,
                         font=(FONT, size, 'bold' if bold else 'normal'), **kwargs)
 
+    def brand(self, parent, small=False):
+        bg = PANEL if small else BG
+        mark = self.small_mark if small else self.brand_mark
+        row = tk.Frame(parent, bg=bg)
+        tk.Label(row, image=mark, bg=bg, borderwidth=0).pack(side='left', padx=(0, 8))
+        self.label(row, 'TELEHD', size=16 if small else 26, bold=True, bg=bg).pack(side='left')
+        return row
+
     def button(self, parent, text, command, primary=False):
         return tk.Button(parent, text=text, command=command, bg=BLUE if primary else BORDER,
                          fg=BG if primary else TEXT, activebackground=BLUE, activeforeground=BG,
@@ -140,7 +153,7 @@ class App:
             child.destroy()
         outer = tk.Frame(self.frame, bg=BG)
         outer.place(relx=.5, rely=.48, anchor='center', width=490)
-        self.label(outer, 'TELEHD', size=26, bold=True).pack(anchor='w')
+        self.brand(outer).pack(anchor='w')
         self.label(outer, 'Seus arquivos no Telegram', color=MUTED, size=11).pack(anchor='w', pady=(0, 17))
         card = tk.Frame(outer, bg=PANEL, padx=25, pady=21, highlightthickness=1, highlightbackground=BORDER)
         card.pack(fill='x')
@@ -292,7 +305,7 @@ class App:
         sidebar.pack_propagate(False)
         workspace = tk.Frame(self.frame, bg=BG, padx=24, pady=22)
         workspace.pack(side='left', fill='both', expand=True)
-        self.label(sidebar, 'TELEHD', size=16, bold=True, bg=PANEL).pack(anchor='w')
+        self.brand(sidebar, small=True).pack(anchor='w')
         self.label(sidebar, account, color=MUTED, bg=PANEL, width=24, anchor='w').pack(anchor='w', pady=(3, 23))
         if not self.drive.session_saved:
             self.label(sidebar, 'Sessão válida nesta janela', color=MUTED, bg=PANEL).pack(anchor='w', pady=(0, 10))
@@ -460,6 +473,9 @@ def smoke_test(marker):
     try:
         window = tk.Tk()
         window.withdraw()
+        logo = tk.PhotoImage(master=window, file=LOGO)
+        assert (logo.width(), logo.height()) == (256, 256)
+        window.iconphoto(True, logo.subsample(8))
         qr = qrcode.QRCode(border=4)
         qr.add_data('tg://login?token=local-check')
         assert len(qr.get_matrix()) > 20

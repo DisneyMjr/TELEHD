@@ -38,7 +38,7 @@ jobs:
           TELEHD_API_HASH: ${{ secrets.TELEHD_API_HASH }}
           TELEHD_REQUIRE_DIRECT_LOGIN: ${{ inputs.login_direto }}
         run: |
-          $buildArgs = @('--noconfirm', '--clean', '--onefile', '--windowed', '--name', 'TELEHD')
+          $buildArgs = @('--noconfirm', '--clean', '--onefile', '--windowed', '--name', 'TELEHD', '--icon', 'assets/telehd.ico', '--add-data', 'assets/telehd-logo.png:assets')
           $marker = 'TELEHD_OK'
           $artifact = 'TELEHD-Windows-x64-API-manual'
           $appConfig = '_telehd_app.json'
