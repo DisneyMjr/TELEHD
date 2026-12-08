@@ -1,215 +1,186 @@
-# TeleDrive System Architecture & Technical Reference
+# TeleHD: arquitetura do sistema e referência técnica
 
-TeleDrive is a local-first, cross-platform cloud drive built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, and **GramJS (MTProto)**. Every connection goes directly from the user's device to Telegram's datacenters—with no intermediate relay backend, telemetry server, or recurring storage fee.
+O TeleHD é uma unidade de armazenamento em nuvem multiplataforma, com prioridade ao processamento local, construída com **Tauri v2**, **Rust**, **React 19**, **TypeScript** e **GramJS (MTProto)**. Cada conexão vai diretamente do dispositivo do usuário aos centros de dados do Telegram, sem servidor intermediário, servidor de telemetria ou mensalidade própria de armazenamento.
 
----
+**Adaptação e identidade visual:** Disney Marketing  
+**Instagram:** [@disneymkt](https://www.instagram.com/disneymkt/)  
+**TikTok:** [@disneymkt](https://www.tiktok.com/@disneymkt)
 
-## Table of Contents
+> Referência técnica adaptada da documentação fornecida. Os nomes internos apresentados devem ser conferidos com o código antes de qualquer migração de dados. As funcionalidades descritas não foram testadas nesta tradução.
 
-1. [Executive Summary](#1-executive-summary)
-2. [Architecture Overview](#2-architecture-overview)
-3. [Design Decisions & Rationale](#3-design-decisions--rationale)
-4. [Core Subsystems & Data Flows](#4-core-subsystems--data-flows)
-   - [4.1 Auth, Vault & Multi-Account Isolation](#41-auth-vault--multi-account-isolation)
-   - [4.2 Virtual Catalog, Schema v3 & IndexQueue](#42-virtual-catalog-schema-v3--indexqueue)
-   - [4.3 Upload Pipeline: Checkpoints, Dedupe & Multi-Segment Splitting](#43-upload-pipeline-checkpoints-dedupe--multi-segment-splitting)
-   - [4.4 Pipelined Downloads & Range Seeking](#44-pipelined-downloads--range-seeking)
-   - [4.5 Security & `TDE1` Client-Side Encryption](#45-security--tde1-client-side-encryption)
-   - [4.6 Automated Folder Backups & Multi-Device Sync](#46-automated-folder-backups--multi-device-sync)
-   - [4.7 Grid Thumbnails & Universal In-App Previews](#47-grid-thumbnails--universal-in-app-previews)
-5. [Native Rust Command Reference (`src-tauri`)](#5-native-rust-command-reference-src-tauri)
-6. [Performance Characteristics & Mitigations](#6-performance-characteristics--mitigations)
-7. [Internationalization & Build Verification](#7-internationalization--build-verification)
+## Sumário
 
----
+1. [Resumo executivo](#1-resumo-executivo)
+2. [Visão geral da arquitetura](#2-visão-geral-da-arquitetura)
+3. [Decisões de projeto e justificativas](#3-decisões-de-projeto-e-justificativas)
+4. [Subsistemas principais e fluxos de dados](#4-subsistemas-principais-e-fluxos-de-dados)
+5. [Referência de comandos nativos Rust](#5-referência-de-comandos-nativos-rust)
+6. [Características de desempenho e soluções](#6-características-de-desempenho-e-soluções)
+7. [Internacionalização e verificação da compilação](#7-internacionalização-e-verificação-da-compilação)
 
-## 1. Executive Summary
+## 1. Resumo executivo
 
-Telegram private channels provide high-capacity cloud object storage over MTProto, but lack hierarchical directories, virtual search, deduplication, client-side encryption, and rich document previews. TeleDrive turns a private `TeleDrive Storage` channel into a deterministic drive:
+Os canais privados do Telegram oferecem armazenamento de objetos de alta capacidade via MTProto, mas não possuem diretórios hierárquicos, pesquisa virtual, desduplicação, criptografia no cliente ou prévias avançadas de documentos. O TeleHD transforma um canal privado de armazenamento em uma unidade organizada de forma determinística.
 
-| Concern | Implementation Strategy |
+| Aspecto | Estratégia de implementação |
 | :--- | :--- |
-| **Network Transport** | Direct TLS MTProto via GramJS (`src/lib/telegram/client.ts`) — zero custom backend |
-| **Directory Metadata** | Gzipped Schema v3 JSON chunks pinned inside the user's channel (`src/lib/storage/indexFormat.ts`) |
-| **Instant Cold Boot** | IndexedDB `teledrive_cache_v1` hydrated pre-render (`src/lib/storage/localIndexCache.ts`) |
-| **Confidentiality** | Optional streaming `TDE1` AES-256-GCM chunk encryption (`src/lib/secure/e2ee.ts`) |
-| **Native I/O & Media** | Rust atomic writers, recursive dir walker, & `asset://` preview cache (`src-tauri/src/lib.rs`) |
-| **Cross-Platform Targets** | macOS (`.dmg`), Windows (`.exe`/`.msi`), Linux (`.AppImage`/`.deb`/`.rpm`), Android (`.apk`), iOS (`.ipa`) |
+| Transporte de rede | MTProto direto via TLS e GramJS (`src/lib/telegram/client.ts`), sem backend próprio |
+| Metadados de diretórios | Fragmentos JSON do esquema v3 compactados com gzip e fixados no canal (`src/lib/storage/indexFormat.ts`) |
+| Inicialização rápida | Cache IndexedDB carregado antes da renderização (`src/lib/storage/localIndexCache.ts`) |
+| Confidencialidade | Criptografia opcional AES-256-GCM em blocos, formato `TDE1` (`src/lib/secure/e2ee.ts`) |
+| E/S nativa e mídia | Escrita atômica Rust, leitura recursiva de diretórios e cache `asset://` (`src-tauri/src/lib.rs`) |
+| Plataformas | macOS (`.dmg`), Windows (`.exe`/`.msi`), Linux (`.AppImage`/`.deb`/`.rpm`), Android (`.apk`), iOS (`.ipa`) |
 
----
-
-## 2. Architecture Overview
+## 2. Visão geral da arquitetura
 
 ```mermaid
 flowchart TD
-  UI["React 19 Views & Previews\n(FileBrowser, FilePreviewModal, Settings)"] --> State["Zustand Stores\n(fileStore, authStore, transferStore, e2ee)"]
-  State --> Core["Core TypeScript Engines"]
-
-  subgraph Core["Core TypeScript Engines (src/lib/)"]
-    Idx["IndexQueue + Schema v3\n(indexQueue.ts, indexFormat.ts, localIndexCache.ts)"]
-    Up["Upload Pipeline\n(uploader.ts, uploadCheckpoints.ts, dedupeCheck.ts)"]
-    Down["3-Way Pipelined Downloader\n(pipelinedDownload.ts, downloader.ts)"]
-    Crypto["TDE1 E2EE Engine\n(e2ee.ts)"]
-    Back["Backup & Sync\n(controller.ts, runner.ts, manifest.ts, remoteSync.ts)"]
-    Prev["Thumbnails & Rich Extractors\n(thumbnails.ts, richPreviewExtractors.ts)"]
+  UI["Telas e prévias React 19\n(FileBrowser, FilePreviewModal, Settings)"] --> State["Estados Zustand\n(fileStore, authStore, transferStore, e2ee)"]
+  State --> Core["Mecanismos TypeScript"]
+  subgraph Core["Mecanismos TypeScript (src/lib/)"]
+    Idx["IndexQueue + esquema v3\n(indexQueue.ts, indexFormat.ts, localIndexCache.ts)"]
+    Up["Fluxo de envio\n(uploader.ts, uploadCheckpoints.ts, dedupeCheck.ts)"]
+    Down["Download com 3 operações paralelas\n(pipelinedDownload.ts, downloader.ts)"]
+    Crypto["Criptografia TDE1\n(e2ee.ts)"]
+    Back["Backup e sincronização\n(controller.ts, runner.ts, manifest.ts, remoteSync.ts)"]
+    Prev["Miniaturas e extratores\n(thumbnails.ts, richPreviewExtractors.ts)"]
   end
-
-  Core -->|"Tauri IPC (invoke)"| Rust["Tauri v2 Rust Core (src-tauri/src/lib.rs)"]
-  Core -->|"Direct MTProto (TLS 443)"| TG["Telegram Datacenters\n(Private Storage Channel)"]
-
-  subgraph Rust["Tauri v2 Native Layer"]
-    Vault["Atomic JSON Vault & Session\n(vault.json, session.json)"]
-    FS["Unscoped Chunked I/O & Walker\n(read_file_chunk, write_file_chunk, hash_file)"]
-    Cache["Preview Cache & protocol-asset\n($APPLOCALDATA/preview_cache)"]
-    OS["System Opener & Tray Scheduler"]
+  Core -->|"Tauri IPC (invoke)"| Rust["Núcleo Rust Tauri v2 (src-tauri/src/lib.rs)"]
+  Core -->|"MTProto direto (TLS 443)"| TG["Centros de dados Telegram\n(Canal privado)"]
+  subgraph Rust["Camada nativa Tauri v2"]
+    Vault["Cofre JSON e sessão atômicos\n(vault.json, session.json)"]
+    FS["E/S em blocos e leitura recursiva\n(read_file_chunk, write_file_chunk, hash_file)"]
+    Cache["Cache de prévias e protocol-asset\n($APPLOCALDATA/preview_cache)"]
+    OS["Abertura pelo sistema e agendador da bandeja"]
   end
 ```
 
-### Runtime Isolation
+### Isolamento do ambiente de execução
 
-Non-Tauri browser previews (`vite dev`) are safely abstracted behind [src/lib/runtime/bridge.ts](../src/lib/runtime/bridge.ts) (`isTauriRuntime`, `isWebRuntime`, `logVaultState`, `runtimeOpenUrl`, `runtimeGetVersion`, `triggerBrowserBlobDownload`) so UI work and tests run without requiring a running relay server or Docker container.
+As prévias no navegador sem Tauri (`vite dev`) são abstraídas por [bridge.ts](../src/lib/runtime/bridge.ts), com `isTauriRuntime`, `isWebRuntime`, `logVaultState`, `runtimeOpenUrl`, `runtimeGetVersion` e `triggerBrowserBlobDownload`. Assim, testes e desenvolvimento da interface dispensam servidor intermediário ou Docker.
 
----
+## 3. Decisões de projeto e justificativas
 
-## 3. Design Decisions & Rationale
+1. **MTProto direto em TypeScript:** o enquadramento do protocolo, empacotamento, criptografia E2EE e análise de documentos são compartilhados entre desktop e dispositivos móveis, sem infraestrutura intermediária nem entrega de tokens de sessão a terceiros.
+2. **E/S em blocos com Rust:** `read_file_chunk` e `write_file_chunk` substituem as limitações de escopo do `plugin-fs`, cujas permissões são definidas na compilação. Leituras, SHA-256 e escritas em blocos são delegadas a comandos explícitos Rust, sem ampliar as permissões da WebView. [uploader.ts](../src/lib/telegram/uploader.ts#L4-L9).
+3. **IndexQueue com escritor único e empacotamento estável:** o Telegram limita mensagens a 4096 caracteres e aplica `FloodWaitError`. A fila [IndexQueue](../src/lib/storage/indexQueue.ts#L1-L26) serializa alterações por `channelId`, agrupa atualizações e [packWithLayout](../src/lib/storage/indexFormat.ts#L291-L375) preserva os limites dos fragmentos, alterando apenas o último fragmento e o manifesto quando possível.
+4. **IndexedDB local e indicador no localStorage:** o `localStorage` é síncrono, limitado a aproximadamente 5 MiB e pode atrasar a renderização. O snapshot IndexedDB e um indicador de prontidão de 1 byte permitem inicialização rápida mesmo com mais de 10 mil arquivos. [localIndexCache.ts](../src/lib/storage/localIndexCache.ts#L6-L112).
+5. **Extratores de documentos e arquivos em TypeScript puro:** analisadores XML, OOXML, ODF, RTF, EPUB, TAR e ZIP com `fflate`, sem Chromium headless, LibreOffice ou conversores pesados dependentes do DOM. [richPreviewExtractors.ts](../src/lib/files/richPreviewExtractors.ts).
 
-1. **Direct MTProto in TypeScript instead of a Middleman Server:**
-   Keeping MTProto framing, chunk packing, E2EE encryption, and rich document parsing in shared TypeScript allows desktop (`macOS`/`Windows`/`Linux`), `Android`, and `iOS` Tauri builds to run identical protocol logic without operating infrastructure or trusting third-party servers with session tokens.
-2. **Rust Chunked I/O (`read_file_chunk` / `write_file_chunk`) over Tauri `plugin-fs` Scopes:**
-   Tauri's JS `plugin-fs` permission scopes are validated against build-time allowlists and cannot access arbitrary user-selected local backup folders (as noted in [src/lib/telegram/uploader.ts#L4-L9](../src/lib/telegram/uploader.ts#L4-L9)). Delegating path reads, SHA-256 hashing, and chunked writes to explicit Rust commands keeps filesystem operations atomic without relaxing WebView capabilities.
-3. **Single-Writer `IndexQueue` & Append-Stable Chunk Packing:**
-   Telegram restricts messages to `4096` characters and imposes strict `FloodWaitError` rate limits. Rather than writing on every UI click, [`IndexQueue`](../src/lib/storage/indexQueue.ts#L1-L26) serializes mutations per `channelId`, coalesces rapid updates into one edit, and [`packWithLayout`](../src/lib/storage/indexFormat.ts#L291-L375) preserves prior chunk boundaries so appending new files edits only the tail chunk + manifest message instead of rewriting dozens of messages.
-4. **Local IndexedDB Snapshot + Small `localStorage` Hint:**
-   `localStorage` is synchronous, size-capped (~5 MiB), and blocks initial paint when serializing thousands of entries. Storing snapshots in IndexedDB (`teledrive_cache_v1`) with a 1-byte readiness hint ([src/lib/storage/localIndexCache.ts](../src/lib/storage/localIndexCache.ts#L6-L112)) keeps cold startup fast even for 10,000+ file libraries.
-5. **Pure TypeScript Document & Archive Extractors:**
-   Implemented dependency-light XML, OOXML, ODF, RTF, EPUB, TAR, and ZIP parsers using `fflate` in [src/lib/files/richPreviewExtractors.ts](../src/lib/files/richPreviewExtractors.ts) rather than bundling headless Chromium/LibreOffice or heavy DOM-dependent converters—working cleanly on both desktop and mobile WebViews.
+## 4. Subsistemas principais e fluxos de dados
 
----
+### 4.1 Autenticação, cofre e isolamento de múltiplas contas
 
-## 4. Core Subsystems & Data Flows
+- **Persistência de sessão:** sessões MTProto autenticadas e metadados do telefone são gravados atomicamente por `save_session` e `load_session` ([lib.rs](../src-tauri/src/lib.rs#L60-L82)) e restaurados por [restoreSession](../src/lib/telegram/restoreSession.ts).
+- **Cofre chave-valor serializado:** [vault.ts](../src/lib/secure/vault.ts#L36-L85) utiliza uma fila de Promises em memória com `save_vault_value` e `load_vault_value`, isolando canais por conta com `channelIdKey(phone)` (`telegram_channel_id_<phone>`). [stronghold.ts](../src/lib/secure/stronghold.ts#L38-L57) utiliza `tauri-plugin-stronghold` para snapshots criptografados (`stronghold.bin`), quando inicializado.
+- **Descoberta de canais em múltiplas pastas:** [searchStorageChannelInDialogs](../src/lib/telegram/channelManager.ts#L37-L61) pesquisa diálogos ativos (`folder: 0`) e arquivados (`folder: 1`) antes de criar um canal privado, evitando bibliotecas separadas entre dispositivos. Nome de marca proposto para novos canais: `TeleHD Storage`.
 
-### 4.1 Auth, Vault & Multi-Account Isolation
+### 4.2 Catálogo virtual, esquema v3 e IndexQueue
 
-- **Session Persistence:** Authenticated MTProto session strings and phone metadata are persisted atomically via Rust `save_session` / `load_session` ([src-tauri/src/lib.rs#L60-L82](../src-tauri/src/lib.rs#L60-L82)) and restored via [`restoreSession`](../src/lib/telegram/restoreSession.ts).
-- **Serialized Key-Value Vault:** [`src/lib/secure/vault.ts`](../src/lib/secure/vault.ts#L36-L85) serializes read/write operations through an in-memory Promise queue against Rust `save_vault_value` / `load_vault_value`, isolating storage channels per account via `channelIdKey(phone)` (`telegram_channel_id_<phone>`). [`src/lib/secure/stronghold.ts`](../src/lib/secure/stronghold.ts#L38-L57) wraps `tauri-plugin-stronghold` for encrypted snapshot storage (`stronghold.bin`) where initialized.
-- **Multi-Folder Channel Discovery:** [`searchStorageChannelInDialogs`](../src/lib/telegram/channelManager.ts#L37-L61) searches both the active dialog list (`folder: 0`) and archived dialogs (`folder: 1`) for `"TeleDrive Storage"` before creating a new private channel, preventing split libraries across devices.
+O catálogo reside em mensagens de texto fixadas no canal de armazenamento.
 
-### 4.2 Virtual Catalog, Schema v3 & IndexQueue
+- **Formato de transmissão (`INDEX_VERSION = 3`):** dados compactados com gzip (nível 6), codificados em base64 e identificados por prefixo de índice. O fragmento `0` é o manifesto, contendo IDs de mensagens de continuação codificados por diferenças em base36 (`encodeChunkIds` / `decodeChunkIds`). [indexFormat.ts](../src/lib/storage/indexFormat.ts#L5-L142).
+- **Escritor único:** [IndexQueue](../src/lib/storage/indexQueue.ts#L1-L26) permite uma edição ativa por canal, altera fragmentos individualmente quando possível e apresenta estados `idle | saving | retrying | failed` na interface.
+- **Recuperação de falhas e arquivos órfãos:** a rotina de inicialização em [bootstrap.ts](../src/lib/telegram/bootstrap.ts#L61-L75) reconcilia marcadores `pendingIndex`, procura envios não indexados e processa exclusões pendentes ([tombstones.ts](../src/lib/storage/tombstones.ts)) antes de liberar gravações (`isIndexReady`).
+- **Carregamento antes da renderização:** [App.tsx](../src/App.tsx#L93-L116) usa `hasCachedFilesHint()` e `loadCachedFilesSnapshot()` para recuperar o snapshot IndexedDB, migrando automaticamente o `localStorage` legado e exibindo a grade antes da inicialização da rede.
 
-The catalog lives as pinned text messages inside the user's storage channel:
+### 4.3 Fluxo de envio: pontos de retomada, desduplicação e divisão em segmentos
 
-- **Wire Format (`INDEX_VERSION = 3`):** Payloads are gzip-compressed (`level: 6`), base64-encoded, and prefixed with `"teledrive_index gz:"` ([src/lib/storage/indexFormat.ts#L5-L142](../src/lib/storage/indexFormat.ts#L5-L142)). Chunk `0` acts as the manifest carrying base36 delta-encoded continuation message IDs (`encodeChunkIds` / `decodeChunkIds` at [src/lib/storage/indexFormat.ts#L57-L106](../src/lib/storage/indexFormat.ts#L57-L106)).
-- **Coalesced Single-Writer:** [`IndexQueue`](../src/lib/storage/indexQueue.ts#L1-L26) ensures at most one active Telegram edit per channel at a time, edits single modified chunks in-place when layout allows, and exposes retry countdown state (`idle | saving | retrying | failed`) to UI status indicators.
-- **Crash & Orphan Recovery:** [`bootstrapTeleDrive`](../src/lib/telegram/bootstrap.ts#L61-L75) reconciles `pendingIndex` markers, scans recent channel messages for unindexed uploads, and flushes pending deletion [`tombstones.ts`](../src/lib/storage/tombstones.ts) before enabling writes (`isIndexReady`).
-- **Pre-Render Hydration:** On launch ([src/App.tsx#L93-L116](../src/App.tsx#L93-L116)), `hasCachedFilesHint()` triggers `loadCachedFilesSnapshot()` from IndexedDB `teledrive_cache_v1` (migrating legacy `localStorage` automatically) so the Drive grid renders immediately before Telegram network bootstrap finishes.
+1. **Pré-verificação e SHA-256:** [dedupeCheck.ts](../src/lib/upload/dedupeCheck.ts) verifica primeiro o tamanho (`hasUploadDuplicateSizeCandidate`). Para arquivos abaixo de `MANUAL_UPLOAD_HASH_CAP_BYTES` (2 GiB), calcula SHA-256 e, quando encontra correspondência (`findUploadDuplicateMatch`), clona mensagens existentes (`cloneTelegramFileMessages`) sem reenviar bytes do arquivo.
+2. **Planejamento de segmentos:** [uploader.ts](../src/lib/telegram/uploader.ts#L33-L70) respeita `FREE_MAX_FILE_PARTS = 4000`, `PREMIUM_MAX_FILE_PARTS = 8000` e `UPLOAD_CHUNK_SIZE = 512 KiB`, com limites seguros `SAFE_FREE_SEGMENT_BYTES = 1.900 MiB` e `SAFE_PREMIUM_SEGMENT_BYTES = 3.800 MiB`, reservando espaço para `TDE1`. Arquivos maiores são divididos em partes ordenadas `TeleFileSegment[]`.
+3. **Envios simultâneos e retomada:** `DEFAULT_BIG_PART_CONCURRENCY = 3`; [uploadCheckpoints.ts](../src/lib/upload/uploadCheckpoints.ts) persiste o estado de retomada por arquivo para aproveitar segmentos concluídos após interrupções.
 
-### 4.3 Upload Pipeline: Checkpoints, Dedupe & Multi-Segment Splitting
-
-1. **Pre-Scan & SHA-256 Deduplication ([src/lib/upload/dedupeCheck.ts](../src/lib/upload/dedupeCheck.ts)):**
-   Checks candidate size matches first (`hasUploadDuplicateSizeCandidate`). For files under `MANUAL_UPLOAD_HASH_CAP_BYTES` (`2 GiB`), computes SHA-256 and, on match (`findUploadDuplicateMatch`), clones existing Telegram messages (`cloneTelegramFileMessages`) with zero file bytes uploaded.
-2. **Multi-Segment Planning ([src/lib/telegram/uploader.ts#L33-L70](../src/lib/telegram/uploader.ts#L33-L70)):**
-   Enforces Telegram's part limits (`FREE_MAX_FILE_PARTS = 4000`, `PREMIUM_MAX_FILE_PARTS = 8000` at `UPLOAD_CHUNK_SIZE = 512 KiB`) using safe segment ceilings (`SAFE_FREE_SEGMENT_BYTES = 1,900 MiB`, `SAFE_PREMIUM_SEGMENT_BYTES = 3,800 MiB`), reserving headroom for `TDE1` framing overhead. Files larger than one segment split deterministically into ordered `TeleFileSegment[]` parts.
-3. **Concurrent Big-Part Uploads & Checkpoints:**
-   Parts upload with `DEFAULT_BIG_PART_CONCURRENCY = 3` and persist per-file resumption state in [`src/lib/upload/uploadCheckpoints.ts`](../src/lib/upload/uploadCheckpoints.ts) so interrupted uploads resume completed segments cleanly.
-
-### 4.4 Pipelined Downloads & Range Seeking
+### 4.4 Downloads paralelos e acesso por intervalo
 
 ```mermaid
 sequenceDiagram
-  participant UI as Downloader / Previewer
-  participant Pipe as iteratePipelinedDownloadParts (concurrency=3)
+  participant UI as Download / Prévia
+  participant Pipe as iteratePipelinedDownloadParts (concorrência=3)
   participant TG as Telegram upload.GetFile
   participant Dec as StreamDecryptor (TDE1)
   participant Disk as Rust write_file_chunk / Buffer
-
-  UI->>Pipe: Request byte range [startOffset, endOffset]
-  par Up to 3 aligned 512 KiB RPCs
+  UI->>Pipe: Solicita intervalo [startOffset, endOffset]
+  par Até 3 RPCs alinhadas de 512 KiB
     Pipe->>TG: GetFile(offset = N * 512 KiB)
     Pipe->>TG: GetFile(offset = (N+1) * 512 KiB)
     Pipe->>TG: GetFile(offset = (N+2) * 512 KiB)
   end
-  Note over Pipe,TG: Handles FileMigrateError DC switch,<br/>FloodWait step-down (3→1), and FILEREF upgrades
-  TG-->>Pipe: Emit ordered chunks
-  Pipe->>Dec: Decrypt 512 KiB AEAD frames (if TDE1)
-  Dec-->>Disk: Batch flush (2 MiB Desktop / 512 KiB Android)
+  Note over Pipe,TG: Trata migração de DC, FloodWait (3 para 1) e atualização FILEREF
+  TG-->>Pipe: Entrega blocos ordenados
+  Pipe->>Dec: Descriptografa quadros AEAD de 512 KiB (se TDE1)
+  Dec-->>Disk: Grava em lotes (2 MiB desktop / 512 KiB Android)
 ```
 
-- [`iteratePipelinedDownloadParts`](../src/lib/telegram/pipelinedDownload.ts#L86-L310) keeps up to `3` `upload.GetFile` calls in flight (`DEFAULT_DOWNLOAD_CONCURRENCY = 3`), automatically stepping down concurrency on `FloodWaitError`, re-routing on `FileMigrateError`, refreshing expired file references (`FILEREF_UPGRADE_NEEDED`), and emitting bytes strictly in ascending offset order.
-- [`downloader.ts`](../src/lib/telegram/downloader.ts#L40-L43) batches Rust disk writes (`2 MiB` desktop / `512 KiB` Android to minimize JNI base64 overhead), supports `downloadFilePrefixToBuffer` (used for 64 KiB header sniffing and 3 MiB text prefixes), and streams videos/audio/large PDFs to `$APPLOCALDATA/preview_cache` served via Tauri `asset://` HTTP 206 byte ranges.
+- [iteratePipelinedDownloadParts](../src/lib/telegram/pipelinedDownload.ts#L86-L310) mantém até 3 chamadas `upload.GetFile` simultâneas (`DEFAULT_DOWNLOAD_CONCURRENCY = 3`), reduz concorrência em `FloodWaitError`, redireciona em `FileMigrateError`, atualiza referências expiradas (`FILEREF_UPGRADE_NEEDED`) e entrega bytes em ordem crescente de deslocamento.
+- [downloader.ts](../src/lib/telegram/downloader.ts#L40-L43) agrupa escritas Rust (2 MiB no desktop e 512 KiB no Android para reduzir sobrecarga JNI/base64), oferece `downloadFilePrefixToBuffer` (64 KiB para identificação de cabeçalhos e 3 MiB para texto) e transmite vídeos, áudios e PDFs grandes para `$APPLOCALDATA/preview_cache`, servido por `asset://` com intervalos HTTP 206.
 
-### 4.5 Security & `TDE1` Client-Side Encryption
+### 4.5 Segurança e criptografia `TDE1` no cliente
 
-- **Zero-Knowledge `TDE1` Framing ([src/lib/secure/e2ee.ts#L4-L312](../src/lib/secure/e2ee.ts#L4-L312)):**
-  - **Key Derivation:** Master key derived via `PBKDF2-SHA256` (`150,000` iterations) with a verified canary check (`TELEDRIVE_E2EE_V1_OK`) before unlocking.
-  - **Wire Layout:** 32-byte `TDE1` header (`E2EE_HEADER_BYTES = 32`) followed by sequential blocks of up to `512 KiB` plaintext (`E2EE_BLOCK_SIZE`), each wrapped with a `4`-byte plaintext length + `16`-byte AES-256-GCM authentication tag (`E2EE_FRAME_OVERHEAD = 20`) and block-index-bound IVs/AAD.
-  - **Random-Access Seeking:** `parseE2eeHeader` and `computeE2eeSeekPlan` map any plaintext byte offset directly to its encrypted wire block boundaries without decrypting earlier blocks.
-- **Sanitization & Local Safety:**
-  - Markdown and extracted Office HTML pass through [`sanitizePreviewHtml`](../src/lib/files/sanitizeHtml.ts) (DOMPurify stripping `<script>`, `<iframe>`, `style`, and inline event handlers).
-  - Unsanitized `.html`/`.htm`/`.xhtml` previews render inside `<iframe sandbox="" srcDoc={...} />` with scripts disabled.
-  - Rust [`sanitize_preview_cache_filename`](../src-tauri/src/lib.rs#L1290) and `canonicalize` checks prevent path traversal into `preview_cache`.
+- **Formato TDE1 de conhecimento zero:** [e2ee.ts](../src/lib/secure/e2ee.ts#L4-L312).
+  - Derivação da chave mestra via `PBKDF2-SHA256` (150.000 iterações), com verificação de marcador de validação antes do desbloqueio.
+  - Cabeçalho `TDE1` de 32 bytes (`E2EE_HEADER_BYTES = 32`), seguido de blocos de até 512 KiB de texto claro (`E2EE_BLOCK_SIZE`), com 4 bytes de comprimento e etiqueta de autenticação AES-256-GCM de 16 bytes (`E2EE_FRAME_OVERHEAD = 20`), IVs e AAD vinculados ao índice do bloco.
+  - `parseE2eeHeader` e `computeE2eeSeekPlan` permitem acessar qualquer deslocamento de texto claro diretamente nos limites dos blocos criptografados, sem descriptografar os anteriores.
+- **Sanitização e segurança local:** Markdown e HTML extraído do Office passam por [sanitizePreviewHtml](../src/lib/files/sanitizeHtml.ts), com DOMPurify removendo `<script>`, `<iframe>`, `style` e manipuladores de eventos embutidos. Prévias HTML não sanitizadas usam `<iframe sandbox="" srcDoc={...} />` com scripts desativados. `sanitize_preview_cache_filename` e `canonicalize` em [lib.rs](../src-tauri/src/lib.rs#L1290) impedem travessia de diretórios no cache.
 
-### 4.6 Automated Folder Backups & Multi-Device Sync
+### 4.6 Backups automáticos de pastas e sincronização entre dispositivos
 
-- **Single Active Backup Mutex:** [`startBackup`](../src/lib/backup/controller.ts#L26-L55) serializes manual, scheduled, and catch-up triggers cleanly with cancellation support via `AbortController`.
-- **Journaled Backup Manifest (`v2`):** [`src/lib/backup/manifest.ts`](../src/lib/backup/manifest.ts#L15-L60) tracks per-channel snapshots (`generation`, `entries`, `garbage`) under `<app-data>/backup_manifests/`, appending incremental JSON journal lines during runs so interrupted backups never re-upload completed files.
-- **Back Up on File Change (desktop):** [`src/lib/backup/watch.ts`](../src/lib/backup/watch.ts) drives a native recursive watcher ([`backup_watch.rs`](../src-tauri/src/backup_watch.rs), `notify` crate) that coalesces events into batches. Changed paths are re-verified by content hash even when size/mtime are unchanged. Failed runs retry with backoff (1/5/15/60 min); runs that only miss a source folder are not retried, and unmonitored folders are re-attached every 5 minutes. A 6-hour rescan still runs as a safety net.
-- **Telegram Rate Limits:** a `FLOOD_WAIT` that outlasts the uploader's own retries pauses the whole run until Telegram's deadline and retries the same file, instead of failing every remaining file. The UI shows the deadline with a countdown.
-- **Re-linking & Version Retention:** files already in the channel are re-linked by location + size + SHA-256 (or upload time when no hash exists), so a lost or rebuilt manifest does not duplicate the backup. Moved/renamed files whose hash matches an existing upload are moved in the catalog without re-uploading. Each file keeps its last 5 versions (`ManifestEntryV2.versions`, segment-aware for split files), listed in the file info dialog for download; older versions are swept.
-- **Delete from Disk After Backup (opt-in, desktop):** after the index save reaches Telegram, files whose manifest entry matches their current size/mtime and whose message Telegram confirms are passed to `delete_backed_up_files` ([`backup_cleanup.rs`](../src-tauri/src/backup_cleanup.rs)), which re-validates that each path is a regular file strictly inside a backup folder and unchanged before deleting it, then removes emptied subfolders (never the root).
-- **Read-Only Remote Sync:** [`src/lib/sync/remoteSync.ts`](../src/lib/sync/remoteSync.ts#L30) polls channel index revisions every `30,000 ms` (`POLL_INTERVAL_MS`) after bootstrap completion using read-only incremental fetches to avoid write conflicts between devices.
+- **Exclusão mútua:** [startBackup](../src/lib/backup/controller.ts#L26-L55) serializa acionamentos manuais, agendados e de recuperação, com cancelamento via `AbortController`.
+- **Manifesto com diário (v2):** [manifest.ts](../src/lib/backup/manifest.ts#L15-L60) mantém snapshots por canal (`generation`, `entries`, `garbage`) em `<app-data>/backup_manifests/`, acrescentando linhas JSON incrementais para evitar reenvios após interrupções.
+- **Backup por alteração (desktop):** [watch.ts](../src/lib/backup/watch.ts) utiliza monitor recursivo nativo ([backup_watch.rs](../src-tauri/src/backup_watch.rs), crate `notify`), agrupando eventos. Caminhos alterados são verificados por hash mesmo com tamanho/data de modificação iguais. Falhas são repetidas após 1/5/15/60 minutos; ausência de pasta de origem não provoca repetição. Pastas sem monitoramento são reconectadas a cada 5 minutos e uma nova varredura ocorre a cada 6 horas.
+- **Limites do Telegram:** `FLOOD_WAIT` superior às tentativas do uploader pausa toda a execução até o prazo informado pelo Telegram, repetindo o mesmo arquivo. A interface mostra contagem regressiva.
+- **Revinculação e versões:** arquivos existentes são revinculados por localização, tamanho e SHA-256 (ou horário de envio quando não há hash), evitando duplicações ao reconstruir manifestos. Arquivos movidos ou renomeados com hash correspondente são movidos no catálogo sem reenvio. Mantêm-se as últimas 5 versões (`ManifestEntryV2.versions`), inclusive para arquivos segmentados, disponíveis para download na janela de informações; versões antigas são removidas.
+- **Exclusão local após backup (opcional, desktop):** após salvar o índice no Telegram, arquivos cujo tamanho/data correspondam ao manifesto e cuja mensagem seja confirmada são enviados a `delete_backed_up_files` ([backup_cleanup.rs](../src-tauri/src/backup_cleanup.rs)). O comando verifica novamente se são arquivos regulares, inalterados e estritamente dentro da pasta de backup antes de excluir; remove subpastas vazias, nunca a raiz.
+- **Sincronização remota somente leitura:** [remoteSync.ts](../src/lib/sync/remoteSync.ts#L30) consulta revisões do índice a cada 30.000 ms (`POLL_INTERVAL_MS`) após a inicialização, com buscas incrementais para evitar conflitos de gravação entre dispositivos.
 
-### 4.7 Grid Thumbnails & Universal In-App Previews
+### 4.7 Miniaturas e prévias universais no aplicativo
 
-- **Thumbnail Pipeline ([src/lib/files/thumbnails.ts](../src/lib/files/thumbnails.ts)):**
-  - Generates `<= 320px` JPEG thumbnails on upload (`<= 40 MiB` images & browser-playable videos).
-  - Resolves Grid thumbnails by batching `getMessages` (`<= 20` IDs/RPC), supporting `PhotoSizeProgressive` via `.type` matching alongside `PhotoSize`, validating raster magic bytes (`isValidRasterImageBytes`) before caching, and running a 2-worker legacy fallback queue for un-thumbnailed images (`<= 5 MiB`), videos (`<= 12 MiB`), and page-1 PDF renders (`<= 8 MiB` via `pdfjsLib`).
-- **Universal In-App Previewer ([src/components/preview/FilePreviewModal.tsx](../src/components/preview/FilePreviewModal.tsx)):**
-  - **Rich Docs:** `.docx`, `.odt`, `.rtf`, `.epub` (`<= 50 MiB`) via [`RichDocumentSheet.tsx`](../src/components/preview/RichDocumentSheet.tsx).
-  - **Spreadsheets:** Multi-sheet `.xlsx` & `.ods` (`<= 40 MiB`) with sheet switcher + [`CsvTableViewer.tsx`](../src/components/preview/CsvTableViewer.tsx).
-  - **Presentations:** Ordered slide deck cards with speaker notes for `.pptx` & `.odp` (`<= 60 MiB`).
-  - **Archives:** Interactive filterable browser & inline file previewer for `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.gz`, `.jar`, `.apk`, `.ipa` (`<= 80 MiB`) in [`ArchiveExplorer.tsx`](../src/components/preview/ArchiveExplorer.tsx).
-  - **Code, Markdown, HTML, Text & Media:** CodeMirror 6 editor (`CodeEditor.tsx`), Highlight.js (`SyntaxHighlighter.tsx`), UTF-8/UTF-16LE/UTF-16BE decoding (`decodeTextBuffer`), HEIC -> JPEG conversion, PDF.js multi-page renderer (`PdfViewer.tsx`), and universal `asset:// -> Blob` container fallback across macOS, Windows, Linux, Android, and iOS.
+- **Miniaturas:** [thumbnails.ts](../src/lib/files/thumbnails.ts) gera JPEG de até 320 px durante o envio (imagens e vídeos reproduzíveis no navegador de até 40 MiB). Agrupa `getMessages` em até 20 IDs por RPC, suporta `PhotoSizeProgressive` e `PhotoSize` por `.type`, valida assinaturas de imagens raster (`isValidRasterImageBytes`) e usa fila alternativa de 2 workers para imagens sem miniatura (até 5 MiB), vídeos (até 12 MiB) e primeira página de PDF (até 8 MiB via `pdfjsLib`).
+- **Visualizador universal:** [FilePreviewModal.tsx](../src/components/preview/FilePreviewModal.tsx).
+  - Documentos `.docx`, `.odt`, `.rtf`, `.epub` até 50 MiB via [RichDocumentSheet.tsx](../src/components/preview/RichDocumentSheet.tsx).
+  - Planilhas `.xlsx` e `.ods` até 40 MiB, com seleção de abas e [CsvTableViewer.tsx](../src/components/preview/CsvTableViewer.tsx).
+  - Apresentações `.pptx` e `.odp` até 60 MiB, com cartões ordenados de slides e notas do apresentador.
+  - Arquivos `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.gz`, `.jar`, `.apk`, `.ipa` até 80 MiB, com navegador filtrável e prévias internas via [ArchiveExplorer.tsx](../src/components/preview/ArchiveExplorer.tsx).
+  - Código, Markdown, HTML, texto e mídia: CodeMirror 6 (`CodeEditor.tsx`), Highlight.js (`SyntaxHighlighter.tsx`), decodificação UTF-8/UTF-16LE/UTF-16BE (`decodeTextBuffer`), conversão HEIC para JPEG, PDF.js multipágina (`PdfViewer.tsx`) e alternativa universal `asset://` para Blob em macOS, Windows, Linux, Android e iOS.
 
----
+## 5. Referência de comandos nativos Rust
 
-## 5. Native Rust Command Reference (`src-tauri`)
+Definidos em [src-tauri/src/lib.rs](../src-tauri/src/lib.rs). Compilações desktop adicionam `tray-icon`; todas incluem `protocol-asset` conforme [Cargo.toml](../src-tauri/Cargo.toml#L31-L47).
 
-Defined in [src-tauri/src/lib.rs](../src-tauri/src/lib.rs) (desktop builds add `tray-icon`; all builds include `protocol-asset` per [src-tauri/Cargo.toml#L31-L47](../src-tauri/Cargo.toml#L31-L47)):
-
-| Group | Tauri `invoke` Commands | Responsibility |
+| Grupo | Comandos Tauri `invoke` | Responsabilidade |
 | :--- | :--- | :--- |
-| **Session & Vault** | `save_session`, `load_session`, `clear_session`, `clear_session_only`, `save_vault_value`, `load_vault_value`, `delete_vault_value`, `quarantine_vault_value`, `log_vault_state`, `get_vault_state` | Mutex-guarded atomic JSON credential/session storage and masked diagnostic logging |
-| **Backup & Manifests** | `load_backup_manifest`, `save_backup_manifest`, `append_backup_manifest_journal`, `quarantine_backup_manifest`, `start_backup_scheduler`, `stop_backup_scheduler`, `read_dir_recursive`, `cancel_backup_walk`, `start_backup_watch`, `stop_backup_watch`, `delete_backed_up_files` | Journaled local backup state, cancellable directory walking, background interval ticks, desktop folder watching (`notify`), validated post-backup local deletion |
-| **Chunked File I/O** | `get_app_data_dir`, `read_file_chunk`, `hash_file`, `write_file_binary`, `write_file_chunk` | Unscoped chunked read/write & streaming SHA-256 hashing on blocking worker pool |
-| **Preview Cache** | `get_preview_cache_path`, `check_preview_cache`, `cleanup_preview_cache` | Extension-preserving sanitized cache paths and bounded LRU cache cleanup |
-| **OS Integration** | `open_file_in_system_viewer`, `open_telegram_app` | Launches OS default viewers and deep-links to native Telegram clients |
+| Sessão e cofre | `save_session`, `load_session`, `clear_session`, `clear_session_only`, `save_vault_value`, `load_vault_value`, `delete_vault_value`, `quarantine_vault_value`, `log_vault_state`, `get_vault_state` | Armazenamento JSON atômico de credenciais e sessões protegido por mutex, com registros de diagnóstico mascarados |
+| Backup e manifestos | `load_backup_manifest`, `save_backup_manifest`, `append_backup_manifest_journal`, `quarantine_backup_manifest`, `start_backup_scheduler`, `stop_backup_scheduler`, `read_dir_recursive`, `cancel_backup_walk`, `start_backup_watch`, `stop_backup_watch`, `delete_backed_up_files` | Diário de backup local, leitura cancelável de diretórios, intervalos em segundo plano, monitoramento desktop (`notify`) e exclusão local validada após backup |
+| E/S em blocos | `get_app_data_dir`, `read_file_chunk`, `hash_file`, `write_file_binary`, `write_file_chunk` | Leitura/escrita em blocos sem escopo predefinido e SHA-256 em fluxo em pool de workers bloqueantes |
+| Cache de prévias | `get_preview_cache_path`, `check_preview_cache`, `cleanup_preview_cache` | Caminhos sanitizados preservando extensões e limpeza limitada por LRU |
+| Integração com o sistema | `open_file_in_system_viewer`, `open_telegram_app` | Abertura de visualizadores padrão e links para clientes nativos do Telegram |
 
----
+## 6. Características de desempenho e soluções
 
-## 6. Performance Characteristics & Mitigations
-
-| Bottleneck | Implemented Mitigation | Reference |
+| Gargalo | Solução implementada na arquitetura de referência | Referência |
 | :--- | :--- | :--- |
-| Slow startup with large catalogs | IndexedDB snapshot hydrated before main layout reveal | [localIndexCache.ts](../src/lib/storage/localIndexCache.ts#L153) |
-| Catalog `FLOOD_WAIT` on saves | Gzip compression + delta chunk IDs + coalescing FIFO + append-stable packing | [indexFormat.ts](../src/lib/storage/indexFormat.ts#L291), [indexQueue.ts](../src/lib/storage/indexQueue.ts#L6) |
-| Duplicate re-uploads | Size pre-filter + SHA-256 match + Telegram message cloning | [dedupeCheck.ts](../src/lib/upload/dedupeCheck.ts#L52) |
-| Single-stream MTProto RTT overhead | 3 concurrent `upload.GetFile` / `SaveBigFilePart` workers with adaptive step-down | [pipelinedDownload.ts](../src/lib/telegram/pipelinedDownload.ts#L6), [uploader.ts](../src/lib/telegram/uploader.ts#L40) |
-| Encrypted stream random access | Direct block math seeks to target `512 KiB + 20 B` AEAD frame | [e2ee.ts](../src/lib/secure/e2ee.ts#L277) |
-| Grid scroll jank & RPC storms | Progressive card batching (`80` initial, `content-visibility: auto`), `20`-ID `getMessages` batches, 50 ms UI commit batching | [thumbnails.ts](../src/lib/files/thumbnails.ts#L18), [FileBrowser.tsx](../src/components/files/FileBrowser.tsx) |
+| Inicialização lenta com catálogos grandes | Snapshot IndexedDB carregado antes da interface principal | [localIndexCache.ts](../src/lib/storage/localIndexCache.ts#L153) |
+| `FLOOD_WAIT` ao salvar catálogo | Gzip, IDs por diferenças, fila FIFO com agrupamento e empacotamento estável | [indexFormat.ts](../src/lib/storage/indexFormat.ts#L291), [indexQueue.ts](../src/lib/storage/indexQueue.ts#L6) |
+| Reenvios duplicados | Filtro por tamanho, SHA-256 e clonagem de mensagens | [dedupeCheck.ts](../src/lib/upload/dedupeCheck.ts#L52) |
+| Latência MTProto de fluxo único | 3 workers simultâneos `upload.GetFile` / `SaveBigFilePart`, com redução adaptativa | [pipelinedDownload.ts](../src/lib/telegram/pipelinedDownload.ts#L6), [uploader.ts](../src/lib/telegram/uploader.ts#L40) |
+| Acesso aleatório criptografado | Cálculo direto do quadro AEAD de 512 KiB + 20 B | [e2ee.ts](../src/lib/secure/e2ee.ts#L277) |
+| Travamentos na rolagem e excesso de RPCs | Cartões progressivos (80 iniciais, `content-visibility: auto`), lotes de 20 IDs em `getMessages` e atualizações de interface em lotes de 50 ms | [thumbnails.ts](../src/lib/files/thumbnails.ts#L18), [FileBrowser.tsx](../src/components/files/FileBrowser.tsx) |
+
+## 7. Internacionalização e verificação da compilação
+
+- **Localização:** [src/i18n/index.ts](../src/i18n/index.ts#L22-L34) suporta 11 localidades (`en`, `pt-BR`, `es`, `zh-TW`, `zh-CN`, `hi`, `fr`, `id`, `ja`, `de`, `ru`) em 8 namespaces JSON (`auth`, `common`, `drive`, `files`, `messages`, `preview`, `settings`, `support`).
+- **Comandos de verificação:**
+
+```bash
+# 1. Executar testes do frontend e do protocolo (Vitest)
+npm test
+
+# 2. Verificar tipos TypeScript e gerar a compilação de produção Vite
+npm run build
+
+# 3. Verificar e testar comandos do backend Rust
+cargo test --manifest-path src-tauri/Cargo.toml
+```
 
 ---
 
-## 7. Internationalization & Build Verification
-
-- **Localization:** [`src/i18n/index.ts`](../src/i18n/index.ts#L22-L34) supports `11` locales (`en`, `pt-BR`, `es`, `zh-TW`, `zh-CN`, `hi`, `fr`, `id`, `ja`, `de`, `ru`) across `8` JSON namespaces (`auth`, `common`, `drive`, `files`, `messages`, `preview`, `settings`, `support`).
-- **Verification Commands:**
-  ```bash
-  # 1. Run frontend & protocol test suite (Vitest)
-  npm test
-
-  # 2. Type-check TypeScript and build Vite production bundle
-  npm run build
-
-  # 3. Verify and test Rust backend commands
-  cargo test --manifest-path src-tauri/Cargo.toml
-  ```
+**TeleHD | Disney Marketing**
