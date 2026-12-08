@@ -31,6 +31,8 @@ jobs:
       - name: Instalar dependências
         run: npm ci
       - name: Gerar instalador NSIS Windows x64
+        env:
+          VITE_TELEHD_COFFEE_URL: ${{ vars.TELEHD_COFFEE_URL }}
         run: npm run tauri -- build --bundles nsis --ci
       - name: Conferir instalador e preparar código-fonte correspondente
         shell: pwsh

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Camera, Music, ShieldAlert } from "lucide-react";
+import { Camera, Coffee, Music, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ const profiles = [
   { name: "Instagram", url: "https://www.instagram.com/disneymkt/", Icon: Camera },
   { name: "TikTok", url: "https://www.tiktok.com/@disneymkt", Icon: Music },
 ];
+const coffeeUrl = import.meta.env.VITE_TELEHD_COFFEE_URL?.trim() as string | undefined;
 
 export default function AboutSection() {
   const { t } = useTranslation("settings");
@@ -18,6 +19,9 @@ export default function AboutSection() {
   useEffect(() => {
     void runtimeGetVersion(APP_VERSION).then(setVersion);
   }, []);
+
+  const openLink = (url: string) =>
+    void runtimeOpenUrl(url).catch(() => toast.error(t("about.toasts.openLinkFailed")));
 
   return (
     <div className="space-y-6 select-none max-w-3xl">
@@ -38,12 +42,17 @@ export default function AboutSection() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {profiles.map(({ name, url, Icon }) => (
             <Button key={name} variant="outline" size="sm"
-              onClick={() => void runtimeOpenUrl(url).catch(() => toast.error(t("about.toasts.openLinkFailed")))}
+              onClick={() => openLink(url)}
               className="w-full rounded-full text-xs font-medium gap-2 h-9">
               <Icon className="h-3.5 w-3.5" /> {name} @disneymkt
             </Button>
           ))}
         </div>
+        {coffeeUrl?.startsWith("https://") && (
+          <Button onClick={() => openLink(coffeeUrl)} className="w-full rounded-full gap-2 h-10">
+            <Coffee className="h-4 w-4" /> {t("about.coffee", "Me pague um café")}
+          </Button>
+        )}
       </div>
       <div className="flex gap-3.5 p-4 rounded-2xl border border-slate-200 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5]">
         <ShieldAlert className="h-4 w-4 shrink-0" />
