@@ -4716,7 +4716,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -4725,7 +4725,9 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-stronghold",
+ "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
