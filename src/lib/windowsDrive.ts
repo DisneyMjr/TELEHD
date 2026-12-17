@@ -7,6 +7,7 @@ import { folderIdForPath } from "@/lib/storage/metadataStore";
 import { getStorageChannelId } from "@/lib/telegram/channelManager";
 import { streamFileToLocalPath } from "@/lib/telegram/downloader";
 import { isIndexReady } from "@/lib/telegram/indexReadiness";
+import { canonicalChannelId } from "@/lib/telegram/peerId";
 import type { TeleFile } from "@/lib/types";
 import { addFilesToUploadQueue } from "@/lib/upload/uploadManager";
 import { normalizeFolderPath } from "@/lib/utils";
@@ -30,6 +31,15 @@ function authorized(active: Session) {
   const auth = useAuthStore.getState();
   return !active.abort.signal.aborted && auth.isAuthenticated && auth.phoneNumber === active.phone
     && !useAppLockStore.getState().isLocked;
+}
+
+async function onMountedChannel(active: Session) {
+  if (!authorized(active)) return false;
+  const channel = await getStorageChannelId(active.phone);
+  if (channel && channel !== active.channel && session === active) {
+    void unmountWindowsDrive(true).catch((error) => logger.error("Falha ao desmontar a unidade TELEHD", error));
+  }
+  return channel === active.channel && authorized(active);
 }
 
 export async function mountWindowsDrive(letter: string) {
@@ -137,7 +147,7 @@ async function sendFile(active: Session, job: DriveJob, old: TeleFile | undefine
     }
   }
   const [id] = addFilesToUploadQueue([{ path: job.localPath, size: job.size, name,
-    type: "application/octet-stream" }], parent);
+    type: "application/octet-stream" }], parent, active.channel);
   if (!id) return [409];
   let newFile: TeleFile | undefined;
   for (let attempt = 0; attempt < 3600 && authorized(active); attempt++) {
@@ -147,20 +157,22 @@ async function sendFile(active: Session, job: DriveJob, old: TeleFile | undefine
     if (newFile || task?.status === "error" || (!task && attempt > 3)) break;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  if (!authorized(active)) return [503];
+  if (!await onMountedChannel(active)) return [503];
   if (!newFile) {
     useFileStore.getState().removeFromQueue(id);
     return [502];
   }
   const files = useFileStore.getState().files;
-  if (old) await commit(active.channel, files, files.map((f) => f.id === old.id ? { ...f, trashed: true } : f));
+  if (old) await commit(active.channel, files, files.map((f) => f.id === old.id && pathFor(f) === pathFor(old)
+    ? { ...f, trashed: true } : f));
   else await enqueueSave(active.channel, files);
   return [old ? 204 : 201];
 }
 
 async function execute(active: Session, job: DriveJob): Promise<Reply> {
-  if (!authorized(active) || !isIndexReady()) return [503];
+  if (!isIndexReady() || !await onMountedChannel(active)) return [503];
   const files = useFileStore.getState().files;
+  if (files.some((file) => canonicalChannelId(file.channelId) !== active.channel)) return [503];
   const all = catalog(files);
   const [parentPath, name] = parentAndName(job.path);
   const root = job.path === "/";
@@ -212,6 +224,7 @@ async function execute(active: Session, job: DriveJob): Promise<Reply> {
   if (folder(current) && target.toUpperCase().startsWith(`${source.toUpperCase()}/`)) return [409];
   const existing = all.get(target.toUpperCase());
   const overwritten = existing && existing.id !== current.id ? existing : undefined;
+  if (overwritten && !job.size) return [412];
   if (overwritten && (folder(overwritten) || folder(current))) return [409];
   await commit(active.channel, files, files.map((file) => {
     if (file.id === current.id) return { ...file, name: targetName, folderPath: targetParent };

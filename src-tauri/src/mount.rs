@@ -2,7 +2,11 @@
 mod windows;
 
 #[tauri::command]
-pub fn drive_start(app: tauri::AppHandle, letter: String, channel_id: String) -> Result<(), String> {
+pub fn drive_start(
+    app: tauri::AppHandle,
+    letter: String,
+    channel_id: String,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     return windows::start(&app, &letter, &channel_id);
     #[cfg(not(target_os = "windows"))]

@@ -72,6 +72,7 @@ export interface UploadItem {
   status: 'pending' | 'uploading' | 'done' | 'error';
   file?: SelectedFile | File;
   folderPath?: string;
+  destinationChannelId?: string;
   error?: string;
   /** Live transfer speed in bytes/second — updated during upload */
   speed?: number;

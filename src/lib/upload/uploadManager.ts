@@ -23,6 +23,7 @@ import {
 } from "../telegram/uploader";
 import { TeleFile, UploadItem } from "../types";
 import { normalizeFolderPath } from "../utils";
+import { canonicalChannelId } from "../telegram/peerId";
 import {
   joinVirtualFolderPath,
   resolveRelativeUploadFolder,
@@ -296,6 +297,9 @@ export async function processQueue(): Promise<void> {
       // Run the upload task
       void (async () => {
         try {
+          if (item.destinationChannelId && item.destinationChannelId !== canonicalChannelId(activeChannelId)) {
+            throw new Error("O canal de armazenamento mudou antes do envio.");
+          }
           let fileSource: string | File;
 
           if (item.file && typeof item.file === "object" && "path" in item.file && item.file.path) {
@@ -713,7 +717,8 @@ export async function ensureDroppedEmptyFolders(
  */
 export function addFilesToUploadQueue(
   files: UploadQueueEntry[],
-  baseFolderOverride?: string
+  baseFolderOverride?: string,
+  destinationChannelId?: string
 ) {
   const { addToQueue, currentFolder } = useFileStore.getState();
   const baseFolder = normalizeFolderPath(baseFolderOverride ?? currentFolder);
@@ -748,6 +753,7 @@ export function addFilesToUploadQueue(
       status: "pending",
       file: rawFile,
       folderPath: destinationFolder,
+      ...(destinationChannelId ? { destinationChannelId } : {}),
     };
     addToQueue(uploadItem);
     addedIds.push(uploadItem.id);
