@@ -17,7 +17,7 @@ import { useFileStore } from "@/stores/fileStore";
 
 type DriveJob = { id: string; operation: string; path: string; localPath: string | null; size: number; fileId: string | null };
 type DriveStatus = { letter: string; ready: boolean; warning: string | null };
-type Session = { channel: string; phone: string | null | undefined; abort: AbortController; projected?: TeleFile[] };
+type Session = { channel: string; phone: string | null | undefined; abort: AbortController; ready: boolean; projected?: TeleFile[] };
 type Reply = [number, unknown?];
 
 let session: Session | undefined;
@@ -48,11 +48,12 @@ export async function mountWindowsDrive(letter: string) {
   const phone = useAuthStore.getState().phoneNumber;
   const channel = await getStorageChannelId(phone);
   if (!channel) throw new Error("Conecte um canal de armazenamento no TELEHD.");
-  const active = { channel, phone, abort: new AbortController() };
+  const active: Session = { channel, phone, abort: new AbortController(), ready: false };
   if (session || !authorized(active)) throw new Error("Desbloqueie o TELEHD para montar a unidade.");
   session = active;
   try {
     await invoke("drive_start", { letter, channelId: channel });
+    active.ready = true;
   } catch (error) {
     active.abort.abort();
     if (session === active) session = undefined;
@@ -247,7 +248,7 @@ export function watchWindowsDrive() {
   const lock = useAppLockStore.subscribe(closeIfLocked);
   const tick = window.setInterval(async () => {
     const active = session;
-    if (!active || reading) return;
+    if (!active?.ready || reading) return;
     reading = true;
     try {
       const files = useFileStore.getState().files;
