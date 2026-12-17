@@ -1541,6 +1541,8 @@ fn setup_desktop_shell(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+mod mount;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Build the Tauri application.
@@ -1607,6 +1609,11 @@ pub fn run() {
             open_telegram_app,
             check_biometrics_available,
             authenticate_device_owner,
+            mount::drive_start,
+            mount::drive_stop,
+            mount::drive_status,
+            mount::drive_next,
+            mount::drive_complete,
         ])
         .setup(|app| {
             #[cfg(not(mobile))]
@@ -1624,6 +1631,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app_handle, _event| {
+            if matches!(_event, tauri::RunEvent::Exit) {
+                let _ = mount::drive_stop(true);
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main_window(_app_handle);

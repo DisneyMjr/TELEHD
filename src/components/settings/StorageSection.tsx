@@ -13,6 +13,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/utils";
 import { toast } from "sonner";
+import WindowsDrivePanel from "@/components/settings/WindowsDrivePanel";
 
 function formatBytes(bytes: number): string {
   if (!bytes || !isFinite(bytes) || bytes <= 0) return "0 Bytes";
@@ -145,6 +146,8 @@ export default function StorageSection() {
           {t("storage.description")}
         </p>
       </div>
+
+      <WindowsDrivePanel />
 
       {/* Main Storage Meter Card */}
       <div className="p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-6 animate-fade-in">

@@ -717,7 +717,7 @@ export function addFilesToUploadQueue(
 ) {
   const { addToQueue, currentFolder } = useFileStore.getState();
   const baseFolder = normalizeFolderPath(baseFolderOverride ?? currentFolder);
-  let addedCount = 0;
+  const addedIds: string[] = [];
 
   files.forEach((entry) => {
     const rawFile: UploadQueueInput = isWrappedUploadEntry(entry)
@@ -750,13 +750,14 @@ export function addFilesToUploadQueue(
       folderPath: destinationFolder,
     };
     addToQueue(uploadItem);
-    addedCount++;
+    addedIds.push(uploadItem.id);
   });
 
   // Trigger processor shortly after if we actually added items
-  if (addedCount > 0) {
+  if (addedIds.length > 0) {
     setTimeout(() => {
       void processQueue();
     }, 50);
   }
+  return addedIds;
 }

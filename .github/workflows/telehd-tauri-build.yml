@@ -1,6 +1,8 @@
 name: Compilar TELEHD Tauri para Windows
 
 on:
+  push:
+    branches: [unidade-windows]
   workflow_call:
     inputs:
       revision:
@@ -30,8 +32,29 @@ jobs:
           workspaces: './src-tauri -> target'
       - name: Instalar dependências
         run: npm ci
+      - name: Preparar rclone para a unidade do Windows
+        shell: pwsh
+        run: |
+          $rcloneVersion = '1.73.3'
+          $archiveName = "rclone-v$rcloneVersion-windows-amd64.zip"
+          $archive = Join-Path $env:RUNNER_TEMP $archiveName
+          $expected = '1c51142576194d124ffa9654f45bab972530da22a3a339509bf9bed399f9dea3'
+          Invoke-WebRequest "https://github.com/rclone/rclone/releases/download/v$rcloneVersion/$archiveName" -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $expected) {
+            throw 'O checksum do rclone não corresponde ao arquivo oficial.'
+          }
+          $expanded = Join-Path $env:RUNNER_TEMP 'telehd-rclone'
+          Expand-Archive -LiteralPath $archive -DestinationPath $expanded
+          New-Item -ItemType Directory -Path 'src-tauri/native-tools' -Force | Out-Null
+          Copy-Item -LiteralPath (Join-Path $expanded "rclone-v$rcloneVersion-windows-amd64/rclone.exe") -Destination 'src-tauri/native-tools/rclone.exe'
+          Invoke-WebRequest "https://raw.githubusercontent.com/rclone/rclone/v$rcloneVersion/COPYING" -OutFile 'src-tauri/native-tools/rclone-LICENSE.txt'
+          @{bundle = @{resources = @{'native-tools/rclone.exe' = 'rclone.exe'; 'native-tools/rclone-LICENSE.txt' = 'rclone-LICENSE.txt'}}} | ConvertTo-Json -Depth 5 | Set-Content 'src-tauri/drive-windows.json' -Encoding utf8NoBOM
       - name: Gerar instalador NSIS Windows x64
-        run: npm run tauri -- build --bundles nsis --ci
+        run: npm run tauri -- build --bundles nsis --ci --config src-tauri/drive-windows.json
+      - name: Testar listagem, leitura parcial e envio com rclone
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":{"native-tools/rclone.exe":"rclone.exe","native-tools/rclone-LICENSE.txt":"rclone-LICENSE.txt"}}}'
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib windows_drive_serves_an_actual_rclone_webdav_client
       - name: Conferir instalador e preparar código-fonte correspondente
         shell: pwsh
         run: |
@@ -43,6 +66,7 @@ jobs:
           Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $output 'TELEHD.exe')
           Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $output 'TELEHD-setup.exe')
           Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $output 'LICENSE.txt')
+          Copy-Item -LiteralPath 'src-tauri/native-tools/rclone.exe','src-tauri/native-tools/rclone-LICENSE.txt' -Destination $output
           git archive --format=zip -o (Join-Path $env:RUNNER_TEMP 'TELEHD-codigo-fonte.zip') HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Falha ao empacotar o código-fonte.' }
           Get-FileHash (Join-Path $output 'TELEHD-setup.exe'), (Join-Path $output 'TELEHD.exe')

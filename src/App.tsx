@@ -10,6 +10,7 @@ import { bootstrapTeleDrive } from "./lib/telegram/bootstrap";
 import { Toaster } from "@/components/ui/sonner";
 import { invoke } from "@tauri-apps/api/core";
 import { logVaultState } from "./lib/runtime/bridge";
+import { watchWindowsDrive } from "./lib/windowsDrive";
 import DriveBrowserPage from "./pages/DriveBrowserPage";
 import RecentPage from "./pages/RecentPage";
 import StarredPage from "./pages/StarredPage";
@@ -104,6 +105,7 @@ function GuestRoute({ children }: { children: React.ReactNode }) {
 import { useTheme } from "./hooks/useTheme";
 
 function App() {
+  useEffect(watchWindowsDrive, []);
   useTheme(); // Initialize theme logic
   useAppLockWatcher(); // Inactivity, blur, and Cmd+L hotkey watcher
   const [isRestoring, setIsRestoring] = useState(true);
