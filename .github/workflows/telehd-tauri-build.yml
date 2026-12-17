@@ -18,11 +18,11 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -70,12 +70,12 @@ jobs:
           git archive --format=zip -o (Join-Path $env:RUNNER_TEMP 'TELEHD-codigo-fonte.zip') HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Falha ao empacotar o código-fonte.' }
           Get-FileHash (Join-Path $output 'TELEHD-setup.exe'), (Join-Path $output 'TELEHD.exe')
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: TELEHD-Windows-x64
           path: ${{ runner.temp }}/telehd-delivery/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: TELEHD-codigo-fonte
           path: ${{ runner.temp }}/TELEHD-codigo-fonte.zip
