@@ -1,0 +1,22 @@
+name: Validar unidade nativa no Windows
+on:
+  push:
+    branches: [unidade-nativa]
+    paths: [tools/native-drive-probe.cpp, .github/workflows/native-drive-probe.yml]
+permissions:
+  contents: read
+jobs:
+  cloud-files:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Abrir um arquivo sob demanda pela letra T
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /std:c++17 tools\native-drive-probe.cpp /link cldapi.lib
+          if errorlevel 1 exit /b 1
+          native-drive-probe.exe "%RUNNER_TEMP%\telehd-cloud-test-%RANDOM%-%RANDOM%"
