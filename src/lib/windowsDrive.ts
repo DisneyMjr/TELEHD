@@ -15,9 +15,9 @@ import { useAppLockStore } from "@/stores/appLockStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useFileStore } from "@/stores/fileStore";
 
-type DriveJob = { id: string; operation: string; path: string; localPath: string | null; size: number };
-type DriveStatus = { letter: string; ready: boolean };
-type Session = { channel: string; phone: string | null | undefined; abort: AbortController };
+type DriveJob = { id: string; operation: string; path: string; localPath: string | null; size: number; fileId: string | null };
+type DriveStatus = { letter: string; ready: boolean; warning: string | null };
+type Session = { channel: string; phone: string | null | undefined; abort: AbortController; projected?: TeleFile[] };
 type Reply = [number, unknown?];
 
 let session: Session | undefined;
@@ -105,7 +105,7 @@ function inFolder(file: TeleFile, directory: string) {
 }
 
 function describe(file: TeleFile) {
-  return { path: pathFor(file), folder: folder(file), size: Math.max(0, Number(file.size) || 0),
+  return { id: file.id, path: pathFor(file), folder: folder(file), size: Math.max(0, Number(file.size) || 0),
     modified: Math.max(0, Number(file.uploadedAt) || 0) };
 }
 
@@ -143,7 +143,7 @@ async function sendFile(active: Session, job: DriveJob, old: TeleFile | undefine
     const hash = await invoke<string>("hash_file", { path: job.localPath });
     if (hash === old.hash) {
       await enqueueSave(active.channel, useFileStore.getState().files);
-      return [204];
+      return [204, describe(old)];
     }
   }
   const [id] = addFilesToUploadQueue([{ path: job.localPath, size: job.size, name,
@@ -166,7 +166,7 @@ async function sendFile(active: Session, job: DriveJob, old: TeleFile | undefine
   if (old) await commit(active.channel, files, files.map((f) => f.id === old.id && pathFor(f) === pathFor(old)
     ? { ...f, trashed: true } : f));
   else await enqueueSave(active.channel, files);
-  return [old ? 204 : 201];
+  return [old ? 204 : 201, describe(newFile)];
 }
 
 async function execute(active: Session, job: DriveJob): Promise<Reply> {
@@ -187,7 +187,7 @@ async function execute(active: Session, job: DriveJob): Promise<Reply> {
     return [200, [description, ...children]];
   }
   if (job.operation === "get") {
-    if (!current || folder(current) || !job.localPath) return [404];
+    if (!current || current.id !== job.fileId || current.size !== job.size || folder(current) || !job.localPath) return [404];
     await streamFileToLocalPath(current.channelId, current.messageId, job.localPath, undefined,
       active.abort.signal, current.size, { segments: current.segments, enc: current.enc, plainSize: current.size });
     return [200];
@@ -204,7 +204,7 @@ async function execute(active: Session, job: DriveJob): Promise<Reply> {
     const newFolder: TeleFile = { id: folderIdForPath(full), name, size: 0, mime: "inode/directory",
       folderPath: realParent, messageId: 0, channelId: active.channel, uploadedAt: Date.now() };
     await commit(active.channel, files, [...files.filter((file) => file.id !== newFolder.id), newFolder]);
-    return [201];
+    return [201, describe(newFolder)];
   }
   if (!current) return [404];
   const source = pathFor(current);
@@ -250,6 +250,12 @@ export function watchWindowsDrive() {
     if (!active || reading) return;
     reading = true;
     try {
+      const files = useFileStore.getState().files;
+      if (files !== active.projected && isIndexReady() && await onMountedChannel(active)
+        && files.every((file) => canonicalChannelId(file.channelId) === active.channel)) {
+        await invoke("drive_catalogue", { entries: Array.from(catalog(files).values(), describe) });
+        active.projected = files;
+      }
       for (let count = 0; count < 16; count++) {
         const job = await invoke<DriveJob | null>("drive_next");
         if (!job) break;

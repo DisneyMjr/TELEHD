@@ -50,3 +50,15 @@ pub fn drive_complete(id: String, status: u16, payload: serde_json::Value) {
     #[cfg(not(target_os = "windows"))]
     let _ = (id, status, payload);
 }
+
+#[tauri::command]
+pub fn drive_catalogue(entries: serde_json::Value) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let entries = serde_json::from_value(entries).map_err(|e| e.to_string())?;
+        windows::catalog(entries);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = entries;
+    Ok(())
+}

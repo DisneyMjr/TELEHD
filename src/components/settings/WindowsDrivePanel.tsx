@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { HardDrive } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { runtimeOpenUrl } from "@/lib/runtime/bridge";
 import { mountWindowsDrive, supportsWindowsDrive, unmountWindowsDrive, windowsDriveStatus } from "@/lib/windowsDrive";
 
 const letters = "DEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -49,7 +48,7 @@ export default function WindowsDrivePanel() {
         <HardDrive className="h-4 w-4" /> Unidade no Explorador do Windows
       </h3>
       <p className="text-sm text-muted-foreground">
-        Abra e copie arquivos do seu canal pelo Explorador enquanto o TELEHD estiver aberto e desbloqueado.
+        Abra arquivos do Telegram sob demanda e copie arquivos para a unidade enquanto o TELEHD estiver aberto e desbloqueado.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm">
@@ -62,11 +61,11 @@ export default function WindowsDrivePanel() {
         <Button onClick={() => void toggle()} disabled={busy} variant={status ? "outline" : "default"}>
           {status ? "Desmontar unidade" : "Montar como unidade"}
         </Button>
-        <Button variant="link" onClick={() => void runtimeOpenUrl("https://winfsp.dev/download/")
-          .catch(() => setError("Abra winfsp.dev/download no navegador."))}>Baixar WinFsp</Button>
       </div>
       {status && <p role="status" className="text-sm">{status.ready
         ? `TELEHD (${status.letter}:) está disponível em Este Computador.` : "Montando a unidade…"}</p>}
+      {status && <p className="text-sm text-muted-foreground">Para renomear ou excluir arquivos do Telegram, use o TELEHD.</p>}
+      {status?.warning && <p role="status" className="text-sm text-muted-foreground">{status.warning}</p>}
       {error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
     </section>
   );

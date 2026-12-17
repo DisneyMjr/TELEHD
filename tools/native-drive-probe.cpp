@@ -5,73 +5,79 @@
 #include <iostream>
 #include <string>
 
-const char sample[] = "TELEHD native placeholder";
+using Download = int (*)(void*, const void*, unsigned long, wchar_t*, unsigned long);
+extern "C" HRESULT telehd_cloud_open(const wchar_t*, const wchar_t*, Download, void*, void**);
+extern "C" void telehd_cloud_close(void*);
+extern "C" HRESULT telehd_cloud_create(const wchar_t*, const wchar_t*, const void*, unsigned long, long long, unsigned long long);
+extern "C" int telehd_cloud_inspect(const wchar_t*, void*, unsigned long*);
+extern "C" HRESULT telehd_cloud_mark(HANDLE, const void*, unsigned long, bool);
+extern "C" HRESULT telehd_cloud_remove(const wchar_t*, const void*, unsigned long);
 
-void CALLBACK fetch(const CF_CALLBACK_INFO* info, const CF_CALLBACK_PARAMETERS*) {
-    CF_OPERATION_INFO op{};
-    op.StructSize = sizeof(op);
-    op.Type = CF_OPERATION_TYPE_TRANSFER_DATA;
-    op.ConnectionKey = info->ConnectionKey;
-    op.TransferKey = info->TransferKey;
-    op.RequestKey = info->RequestKey;
-    CF_OPERATION_PARAMETERS p{};
-    p.ParamSize = FIELD_OFFSET(CF_OPERATION_PARAMETERS, TransferData) + sizeof(p.TransferData);
-    p.TransferData.Buffer = sample;
-    p.TransferData.Length.QuadPart = sizeof(sample) - 1;
-    auto hr = CfExecute(&op, &p);
-    if (FAILED(hr)) std::cerr << "CfExecute: " << std::hex << hr << '\n';
+const std::string sample(1400007, 'T');
+
+int download(void* context, const void* identity, unsigned long length, wchar_t* path, unsigned long capacity) {
+    if (std::string(static_cast<const char*>(identity), length) != "version1") return 0;
+    const auto& stage = *static_cast<const std::wstring*>(context);
+    if (stage.size() >= capacity) return 0;
+    HANDLE file = CreateFileW(stage.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    DWORD written = 0;
+    const bool ok = WriteFile(file, sample.data(), static_cast<DWORD>(sample.size()), &written, nullptr);
+    CloseHandle(file);
+    if (!ok || written != sample.size()) return 0;
+    wcscpy_s(path, capacity, stage.c_str());
+    return 1;
 }
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 1;
-    const std::wstring path = argv[1];
-    if (!CreateDirectoryW(path.c_str(), nullptr)) return 2;
-    CF_SYNC_REGISTRATION registration{};
-    registration.StructSize = sizeof(registration);
-    registration.ProviderName = L"TELEHD test";
-    registration.ProviderVersion = L"1";
-    CF_SYNC_POLICIES policies{};
-    policies.StructSize = sizeof(policies);
-    policies.Hydration.Primary = CF_HYDRATION_POLICY_FULL;
-    policies.Population.Primary = CF_POPULATION_POLICY_ALWAYS_FULL;
-    auto result = CfRegisterSyncRoot(path.c_str(), &registration, &policies, CF_REGISTER_FLAG_NONE);
-    if (FAILED(result)) { std::cerr << "Register: " << std::hex << result << '\n'; RemoveDirectoryW(path.c_str()); return 3; }
-    const CF_CALLBACK_REGISTRATION callbacks[] = {{CF_CALLBACK_TYPE_FETCH_DATA, fetch}, CF_CALLBACK_REGISTRATION_END};
-    CF_CONNECTION_KEY connection{};
-    bool connected = false, mapped = false;
-    const wchar_t* drive = L"T:";
-    const auto target = L"\\??\\" + path;
-    const auto cleanup = [&]() {
-        if (mapped) DefineDosDeviceW(DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_RAW_TARGET_PATH, drive, target.c_str());
-        if (connected) CfDisconnectSyncRoot(connection);
-        CfUnregisterSyncRoot(path.c_str());
-        DeleteFileW((path + L"\\virtual.txt").c_str());
-        RemoveDirectoryW(path.c_str());
+    const std::wstring root = argv[1];
+    const auto stage = root + L"-staging";
+    if (!CreateDirectoryW(root.c_str(), nullptr)) return 2;
+    void* drive = nullptr;
+    const auto fail = [&](const char* operation, long code) {
+        if (drive) telehd_cloud_close(drive);
+        CfUnregisterSyncRoot(root.c_str());
+        std::cerr << operation << ": 0x" << std::hex << code << '\n';
+        return 3;
     };
-    result = CfConnectSyncRoot(path.c_str(), callbacks, nullptr, CF_CONNECT_FLAG_NONE, &connection);
-    if (FAILED(result)) { std::cerr << "Connect: " << std::hex << result << '\n'; cleanup(); return 4; }
-    connected = true;
-    CF_PLACEHOLDER_CREATE_INFO create{};
-    create.RelativeFileName = L"virtual.txt";
-    create.FsMetadata.FileSize.QuadPart = sizeof(sample) - 1;
-    create.FsMetadata.BasicInfo.FileAttributes = FILE_ATTRIBUTE_NORMAL;
-    create.FileIdentity = "test";
-    create.FileIdentityLength = 4;
-    create.Flags = CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC;
-    result = CfCreatePlaceholders(path.c_str(), &create, 1, CF_CREATE_FLAG_STOP_ON_ERROR, nullptr);
-    if (FAILED(result)) { std::cerr << "Placeholder: " << std::hex << result << '\n'; cleanup(); return 5; }
-    if ((GetLogicalDrives() & (1 << 19)) || !DefineDosDeviceW(DDD_RAW_TARGET_PATH, drive, target.c_str())) {
-        std::cerr << "Map: " << GetLastError() << '\n'; cleanup(); return 6;
-    }
-    mapped = true;
+    auto hr = telehd_cloud_open(root.c_str(), L"T:", download, const_cast<std::wstring*>(&stage), &drive);
+    if (FAILED(hr)) return fail("Mount", hr);
+    hr = telehd_cloud_create(root.c_str(), L"virtual.txt", "version1", 8, sample.size(), 1700000000000ULL);
+    if (FAILED(hr)) return fail("Create placeholder", hr);
     HANDLE file = CreateFileW(L"T:\\virtual.txt", GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE) { std::cerr << "Open: " << GetLastError() << '\n'; cleanup(); return 7; }
-    char data[sizeof(sample)]{};
+    if (file == INVALID_HANDLE_VALUE) return fail("Open placeholder through T:", GetLastError());
+    std::string bytes(sample.size(), '\0');
     DWORD count = 0;
-    const bool read = ReadFile(file, data, sizeof(data), &count, nullptr);
+    const bool read = ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr);
     const DWORD error = GetLastError();
     CloseHandle(file);
-    cleanup();
-    if (!read || std::string(data, count) != sample) { std::cerr << "Read: " << error << '\n'; return 8; }
-    std::cout << "PASS: a placeholder hydrated when opened through T:\\virtual.txt\n";
+    if (!read || bytes != sample || count != sample.size()) return fail("Read T:", error);
+
+    file = CreateFileW(L"T:\\local.txt", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return fail("Create local file through T:", GetLastError());
+    WriteFile(file, "local", 5, &count, nullptr);
+    hr = telehd_cloud_mark(file, "version2", 8, false);
+    CloseHandle(file);
+    if (FAILED(hr)) return fail("Mark copied file as synced", hr);
+
+    char data[64]{};
+    unsigned long length = sizeof(data);
+    const auto local = root + L"\\local.txt";
+    if (telehd_cloud_inspect(local.c_str(), data, &length) != 1 || std::string(data, length) != "version2")
+        return fail("Verify copied file version", 0);
+    telehd_cloud_close(drive);
+    drive = nullptr;
+    if (GetLogicalDrives() & (1 << 19)) return fail("Unmount T:", 0);
+
+    hr = telehd_cloud_open(root.c_str(), L"T:", download, const_cast<std::wstring*>(&stage), &drive);
+    if (FAILED(hr)) return fail("Remount T:", hr);
+    hr = telehd_cloud_remove(local.c_str(), "version2", 8);
+    if (FAILED(hr)) return fail("Remove synced placeholder", hr);
+    telehd_cloud_close(drive);
+    drive = nullptr;
+    CfUnregisterSyncRoot(root.c_str());
+    DeleteFileW((root + L"\\virtual.txt").c_str());
+    RemoveDirectoryW(root.c_str());
+    std::cout << "PASS: mounted T:, hydrated 1.4 MB, marked a copied file, unmounted and remounted.\n";
 }

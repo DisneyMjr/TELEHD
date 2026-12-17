@@ -54,10 +54,5 @@ codegen-units = 1
 strip = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
-httpdate = "1"
-percent-encoding = "2"
 tempfile = "3"
-tiny_http = "0.12"
-url = "2"
 uuid = { version = "1", features = ["v4"] }
-

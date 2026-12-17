@@ -1614,6 +1614,7 @@ pub fn run() {
             mount::drive_status,
             mount::drive_next,
             mount::drive_complete,
+            mount::drive_catalogue,
         ])
         .setup(|app| {
             #[cfg(not(mobile))]

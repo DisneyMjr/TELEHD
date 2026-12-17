@@ -10,6 +10,8 @@ O login por QR Code ou telefone segue a implementação original. Para distribui
 
 ## Unidade no Explorador do Windows
 
-Instale o [WinFsp](https://winfsp.dev/download/). Abra o TELEHD, entre na sua conta e vá em **Configurações → Armazenamento → Montar como unidade**. Escolha uma letra livre. O instalador Windows e o pacote portátil incluem o rclone.
+No Windows 10 (versão 1809 ou posterior) e no Windows 11, abra o TELEHD e entre na sua conta. Em **Configurações → Armazenamento → Montar como unidade**, escolha uma letra livre. O TELEHD usa a Cloud Files API do Windows em uma pasta local NTFS.
 
-Abra a letra escolhida em **Este Computador**. O TELEHD lê o conteúdo do Telegram sob demanda e usa a fila de envios do aplicativo quando você copia arquivos para a unidade. A unidade depende da sessão ativa e é desmontada quando o TELEHD bloqueia ou é fechado. Quando você remove arquivos pelo Explorador, eles vão para a lixeira do TELEHD. Arquivos vazios seguem a limitação da fila de envios do aplicativo.
+A unidade aparece em **Este Computador**, por exemplo como `T:`. Os arquivos do Telegram são baixados quando você os abre. Ao copiar arquivos para a unidade, o TELEHD usa sua fila de envios. Para renomear ou excluir arquivos do Telegram, use o TELEHD. Arquivos vazios ficam no computador.
+
+A unidade é desmontada quando o TELEHD bloqueia ou fecha. O Windows utiliza espaço na pasta local do TELEHD para arquivos em cache e arquivos que aguardam envio.
